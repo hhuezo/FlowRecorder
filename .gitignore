@@ -44,3 +44,4 @@ exportOptions.plist
 .env
 .env.*
 secrets/
+Config/Local.xcconfig

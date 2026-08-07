@@ -1,0 +1,2 @@
+// Shared build settings (tracked). Local team overrides live in Local.xcconfig (gitignored).
+#include? "Local.xcconfig"

@@ -29,9 +29,8 @@ FlowRecorder necesita dos permisos del sistema. Sin ellos no puede capturar.
 
 ### Firma importante
 
-In Xcode → **Signing & Capabilities**, select your own **Team** (Apple Development).  
-Do not use “Sign to Run Locally”: ad-hoc signing makes macOS treat each build as a different app, so Screen Recording permission does not persist.  
-No certificates or private keys are included in this repo.
+Copy `Config/Local.xcconfig.example` → `Config/Local.xcconfig` and set your `DEVELOPMENT_TEAM`.  
+That file is gitignored. Do not use “Sign to Run Locally”: ad-hoc signing makes macOS treat each build as a different app, so Screen Recording permission does not persist.
 
 ---
 
@@ -53,7 +52,7 @@ No certificates or private keys are included in this repo.
 open FlowRecorder.xcodeproj
 ```
 
-En Xcode elige el Team de firma (**Apple Development**) y corre con `⌘R`.
+Crea `Config/Local.xcconfig` con tu Team ID (ver ejemplo) y corre con `⌘R`.
 
 Por terminal:
 
