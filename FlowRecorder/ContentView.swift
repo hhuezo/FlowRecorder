@@ -2,23 +2,25 @@
 //  ContentView.swift
 //  FlowRecorder
 //
-//  Created by Admin on 7/8/26.
-//
 
 import SwiftUI
 
 struct ContentView: View {
+    @State private var session = AppSessionModel()
+
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
-        }
-        .padding()
+        MainRecordingView(session: session)
+            .id(session.preferences.language)
+            .background(
+                WindowAccessor { window in
+                    RecordingHUDController.shared.attachStudioWindow(window)
+                }
+            )
     }
 }
 
 #Preview {
     ContentView()
+        .frame(width: AppTheme.windowWidth, height: AppTheme.windowHeight)
+        .preferredColorScheme(.dark)
 }

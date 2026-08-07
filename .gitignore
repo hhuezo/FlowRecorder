@@ -1,0 +1,46 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+
+# Xcode
+build/
+dist/
+.derivedData/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+Package.resolved
+
+# Playgrounds
+timeline.xctimeline
+playground.xcworkspace
+
+# Archives / exports locales
+*.xcarchive
+exportOptions.plist
+
+# IDEs
+.idea/
+*.swp
+*~
+
+# Secrets / local overrides (no subir)
+*.p12
+*.cer
+*.mobileprovision
+.env
+.env.*
+secrets/
