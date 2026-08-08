@@ -44,9 +44,14 @@ enum AppTheme {
 
     static let radius: CGFloat = 12
     static let radiusSm: CGFloat = 8
-    static let sidebarWidth: CGFloat = 240
-    static let windowWidth: CGFloat = 980
-    static let windowHeight: CGFloat = 660
-    static let headerHeight: CGFloat = 52
-    static let footerHeight: CGFloat = 64
+    static let sidebarWidth: CGFloat = 260
+    static let studioContentMaxWidth: CGFloat = 900
+    static let windowWidth: CGFloat = 1020
+    static let windowHeight: CGFloat = 700
+    static let editorWindowWidth: CGFloat = 1180
+    static let editorWindowHeight: CGFloat = 780
+    static let editorMinWidth: CGFloat = 1100
+    static let editorMinHeight: CGFloat = 640
+    static let headerHeight: CGFloat = 56
+    static let footerHeight: CGFloat = 72
 }

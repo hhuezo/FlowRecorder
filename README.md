@@ -1,7 +1,7 @@
 # FlowRecorder
 
-Native macOS app to record display, window, or region, with microphone and system audio.  
-Studio-style UI (ScreenFlow-like). **English by default**; switch to **Español** in Preferences. Recording only (no editor yet).
+Native macOS app to record display, window, or region, with microphone and system audio, plus a ScreenFlow-style editor (trim/split, zoom, callouts, cursor effects, export).  
+Studio-style UI. **English by default**; switch to **Español** in Preferences.
 
 **Requisitos:** macOS 14+, Xcode 15+, cuenta Apple Development.
 
@@ -36,6 +36,8 @@ That file is gitignored. Do not use “Sign to Run Locally”: ad-hoc signing ma
 
 ## Cómo usar
 
+### Grabar
+
 1. Elige fuente: **pantalla**, **ventana/app** o **región**.
 2. Ajusta micrófono / audio del sistema.
 3. (Opcional) Preferencias: carpeta de salida, cuenta atrás, resolución, FPS.
@@ -43,6 +45,16 @@ That file is gitignored. Do not use “Sign to Run Locally”: ad-hoc signing ma
 5. Atajos: `⌃⌘R` iniciar/detener · `⌃⌘P` pausa · `Esc` cancela countdown.
 6. Los archivos van a `~/Movies/FlowRecorder` (o la carpeta que elijas).
 7. Biblioteca en la sidebar **Grabaciones**.
+
+### Editar
+
+1. Tras grabar, pulsa **Editar**, o usa **Editar** en la biblioteca.
+2. Timeline: **Split** (`⌘B`), **Cut**, trim del clip, arrastrar clips.
+3. **Add Zoom** para keyframes de zoom/pan; ajusta escala y ancla en el inspector.
+4. Herramientas de anotación (texto / flecha / resaltado): selecciónalas y toca el preview, o **Add Callout**.
+5. Efectos de cursor (highlight + ripple) si la grabación tiene log de cursor (`.cursor.jsonl`).
+6. Volúmenes de audio sistema / micrófono en el inspector.
+7. **Export** genera un `.mov` / `.mp4` editado; los proyectos se guardan en `Movies/FlowRecorder/Projects/*.flowproj`.
 
 ---
 
@@ -91,12 +103,13 @@ FlowRecorder/
   Services/        captura, permisos, HUD, preferencias, biblioteca
   ViewModels/      AppSessionModel
   Views/           Studio, permisos, HUD, countdown
-  Theme/           AppTheme (Obsidian Violet)
+  Editor/          proyecto, timeline, zoom, callouts, cursor, export
+  Theme/           AppTheme
 ```
 
 ---
 
 ## Versión
 
-- Marketing: **1.0**
+- Marketing: **1.1**
 - Build: **1**

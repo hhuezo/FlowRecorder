@@ -79,12 +79,17 @@ final class AppSessionModel {
     var lastError: String?
     var isBusy = false
 
+    /// Active editor session when `phase == .editing`.
+    var editor: EditorSessionModel?
+    private let cursorTracker = CursorEventTracker()
+
     var statusLabel: String {
         switch phase {
         case .idle, .configuring: L10n.t("Setup", es: "Preparación")
         case .countdown: L10n.t("Countdown", es: "Cuenta atrás")
         case .recording: isPaused ? L10n.t("Paused", es: "Pausado") : L10n.t("Recording", es: "Grabando")
         case .saved: L10n.t("Saved", es: "Guardado")
+        case .editing: L10n.t("Editor", es: "Editor")
         }
     }
 
@@ -438,6 +443,7 @@ final class AppSessionModel {
         pauseStartedAt = Date()
         isPaused = true
         recorder.setPaused(true)
+        cursorTracker.setPaused(true)
         hud.show(session: self)
     }
 
@@ -447,6 +453,7 @@ final class AppSessionModel {
         recordingStartedAt = Date()
         isPaused = false
         recorder.setPaused(false)
+        cursorTracker.setPaused(false)
         hud.show(session: self)
     }
 
@@ -462,6 +469,7 @@ final class AppSessionModel {
         do {
             let url: URL
             if recorder.isActive {
+                cursorTracker.stop()
                 url = try await recorder.stop()
             } else {
                 throw ScreenRecorderError.notRecording
@@ -476,6 +484,7 @@ final class AppSessionModel {
             refreshRecordings()
             lastError = nil
         } catch {
+            cursorTracker.stop()
             stopPermissionWatch()
             resetRecordingClock()
             removeEscapeMonitor()
@@ -507,7 +516,7 @@ final class AppSessionModel {
             await stopRecording()
         case .idle, .configuring:
             await startRecording()
-        case .saved:
+        case .saved, .editing:
             break
         }
     }
@@ -526,12 +535,39 @@ final class AppSessionModel {
     }
 
     func newRecording() {
+        editor?.close()
+        editor = nil
         phase = .configuring
         section = .videoSources
         showsPermissionsModal = false
         lastError = nil
         refreshRecordings()
         Task { await refreshCaptureSources() }
+    }
+
+    func openEditor(for mediaURL: URL) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let created = try await ProjectStore.createProject(
+                from: mediaURL,
+                outputFolder: preferences.outputFolderURL
+            )
+            editor?.close()
+            editor = EditorSessionModel(project: created.project, projectURL: created.url)
+            phase = .editing
+            lastError = nil
+        } catch {
+            lastError = friendlyError(error, fallback: L10n.t("Could not open the editor.", es: "No se pudo abrir el editor."))
+        }
+    }
+
+    func closeEditor() {
+        editor?.close()
+        editor = nil
+        phase = .configuring
+        section = .recordings
+        refreshRecordings()
     }
 
     func revealInFinder(_ url: URL) {
@@ -607,6 +643,9 @@ final class AppSessionModel {
                 includeMicrophone: includeMicrophone
             )
 
+            let cursorURL = ProjectStore.cursorLogURL(for: url)
+            cursorTracker.start(outputURL: cursorURL, captureRect: recorder.activeCaptureRect)
+
             recordingStartedAt = Date()
             accumulatedRecordingTime = 0
             isPaused = false
@@ -616,6 +655,7 @@ final class AppSessionModel {
             isBusy = false
             startPermissionWatch()
         } catch {
+            cursorTracker.stop()
             resetRecordingClock()
             stopPermissionWatch()
             hud.hide()
@@ -760,6 +800,7 @@ final class AppSessionModel {
         stopPermissionWatch()
         countdownTask?.cancel()
         countdownTask = nil
+        cursorTracker.stop()
         if recorder.isActive {
             _ = try? await recorder.stop()
         }

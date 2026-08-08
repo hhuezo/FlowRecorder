@@ -13,7 +13,7 @@ struct FlowRecorderApp: App {
             ContentView()
         }
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
+        .windowResizability(.contentMinSize)
         .defaultSize(width: AppTheme.windowWidth, height: AppTheme.windowHeight)
         .commands {
             CommandGroup(replacing: .newItem) {}

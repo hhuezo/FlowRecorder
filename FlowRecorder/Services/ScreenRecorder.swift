@@ -48,12 +48,19 @@ final class ScreenRecorder: NSObject, @unchecked Sendable {
     private var outputURL: URL?
     private var captureSystemAudio = false
     private var captureMicrophone = false
+    /// Capture area in global AppKit coordinates (bottom-left origin), for cursor logging.
+    private var captureRectGlobal: CGRect = .zero
 
     /// Error fatal del stream (permiso, display, etc.). Se invoca fuera del stateQueue.
     var onFatalError: ((String) -> Void)?
 
     var isActive: Bool {
         stateQueue.sync { isRecording }
+    }
+
+    /// Global capture rect (AppKit / NSEvent.mouseLocation space).
+    var activeCaptureRect: CGRect {
+        stateQueue.sync { captureRectGlobal }
     }
 
     var isPaused: Bool {
@@ -417,6 +424,8 @@ final class ScreenRecorder: NSObject, @unchecked Sendable {
             }
         }
 
+        let globalRect = Self.globalCaptureRect(for: resolved)
+
         stateQueue.sync {
             self.assetWriter = writer
             self.videoInput = video
@@ -429,9 +438,31 @@ final class ScreenRecorder: NSObject, @unchecked Sendable {
             self.isPausedFlag = false
             self.captureSystemAudio = includeSystemAudio
             self.captureMicrophone = micSupported
+            self.captureRectGlobal = globalRect
         }
 
         try await stream.startCapture()
+    }
+
+    private static func globalCaptureRect(for resolved: ResolvedCapture) -> CGRect {
+        let displayID = resolved.displayID
+        let screen = NSScreen.screens.first(where: {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }) ?? NSScreen.main
+
+        guard let screen else {
+            return CGDisplayBounds(displayID ?? CGMainDisplayID())
+        }
+
+        if let source = resolved.sourceRect {
+            // Region rect is top-left relative to the display in points.
+            let x = screen.frame.minX + source.minX
+            let yFromTop = source.minY
+            let y = screen.frame.maxY - yFromTop - source.height
+            return CGRect(x: x, y: y, width: source.width, height: source.height)
+        }
+
+        return screen.frame
     }
 
     private struct ResolvedCapture {
@@ -677,6 +708,7 @@ final class ScreenRecorder: NSObject, @unchecked Sendable {
             self.isPausedFlag = false
             self.captureSystemAudio = false
             self.captureMicrophone = false
+            self.captureRectGlobal = .zero
         }
 
         if writer.status == .failed {

@@ -7,4 +7,5 @@ enum AppPhase: Equatable {
     case countdown(Int)
     case recording
     case saved(url: URL)
+    case editing
 }

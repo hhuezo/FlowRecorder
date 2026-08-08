@@ -5,6 +5,21 @@ struct MainRecordingView: View {
     @Bindable var session: AppSessionModel
 
     var body: some View {
+        Group {
+            if session.phase == .editing, let editor = session.editor {
+                EditorWorkspaceView(session: session, editor: editor)
+            } else {
+                studioChrome
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: session.showsPermissionsModal)
+        .onAppear { session.bootstrap() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            session.handleAppBecameActive()
+        }
+    }
+
+    private var studioChrome: some View {
         ZStack {
             HStack(spacing: 0) {
                 StudioSidebar(session: session)
@@ -29,13 +44,10 @@ struct MainRecordingView: View {
                     .zIndex(50)
             }
         }
-        .frame(width: AppTheme.windowWidth, height: AppTheme.windowHeight)
+        .frame(minWidth: AppTheme.windowWidth, minHeight: AppTheme.windowHeight)
+        .frame(idealWidth: AppTheme.windowWidth, idealHeight: AppTheme.windowHeight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .preferredColorScheme(.dark)
-        .animation(.easeOut(duration: 0.2), value: session.showsPermissionsModal)
-        .onAppear { session.bootstrap() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            session.handleAppBecameActive()
-        }
     }
 
     private var headerTitle: String {
@@ -58,6 +70,8 @@ struct MainRecordingView: View {
             Color.clear
         case .saved(let url):
             SavedStage(session: session, url: url)
+        case .editing:
+            Color.clear
         case .idle, .configuring:
             switch session.section {
             case .videoSources, .permissions:
@@ -83,33 +97,27 @@ private struct StudioHeader: View {
     var body: some View {
         HStack {
             Text(title)
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 16, weight: .bold))
                 .tracking(-0.2)
                 .foregroundStyle(AppTheme.onSurface)
             Spacer()
-            HStack(spacing: 8) {
-                headerIconButton("gearshape", action: onPreferences)
+            Button(action: onPreferences) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(AppTheme.onSurfaceVariant)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color.white.opacity(0.06)))
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .help(L10n.t("Preferences", es: "Preferencias"))
         }
         .padding(.horizontal, 24)
         .frame(height: AppTheme.headerHeight)
-        .background(AppTheme.surface.opacity(0.80))
+        .background(AppTheme.background.opacity(0.88))
         .overlay(alignment: .bottom) {
-            Rectangle().fill(AppTheme.outline).frame(height: 1)
+            Rectangle().fill(AppTheme.outline.opacity(0.6)).frame(height: 1)
         }
-    }
-
-    private func headerIconButton(_ systemName: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(AppTheme.onSurfaceVariant)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(Color.white.opacity(0.001)))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(L10n.t("Preferences", es: "Preferencias"))
     }
 }
 
@@ -134,23 +142,24 @@ private struct StudioSidebar: View {
                 sidebarButton(.recordings)
             }
         }
-        .padding(.top, 20)
-        .padding(.bottom, 16)
+        .padding(.top, 18)
+        .padding(.bottom, 20)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(AppTheme.sidebar)
+        .background(AppTheme.surfaceLow.opacity(0.55))
         .overlay(alignment: .trailing) {
-            Rectangle().fill(AppTheme.hairline).frame(width: 1)
+            Rectangle().fill(AppTheme.outline.opacity(0.7)).frame(width: 1)
         }
     }
 
     private func sidebarGroup(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title.uppercased())
                 .font(.system(size: 11, weight: .bold))
-                .tracking(1.2)
-                .foregroundStyle(AppTheme.onSurface.opacity(0.50))
-                .padding(.horizontal, 24)
-                .padding(.bottom, 6)
+                .tracking(0.8)
+                .foregroundStyle(AppTheme.onSurfaceVariant)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+                .padding(.top, 10)
             content()
         }
     }
@@ -174,28 +183,20 @@ private struct StudioSidebar: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: section.systemImage)
-                    .font(.system(size: 16, weight: .regular))
+                    .font(.system(size: 16, weight: selected ? .semibold : .regular))
+                    .symbolRenderingMode(selected ? .hierarchical : .monochrome)
                     .frame(width: 22)
                 Text(section.title)
-                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
-                Spacer()
+                    .font(.system(size: 14, weight: selected ? .semibold : .medium))
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(selected ? AppTheme.accent : AppTheme.onSurface.opacity(0.50))
-            .padding(.leading, selected ? 14 : 16)
-            .padding(.trailing, 16)
-            .padding(.vertical, 12)
+            .foregroundStyle(selected ? AppTheme.accent : AppTheme.onSurfaceVariant)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(selected ? AppTheme.accentSoft : Color.clear)
             )
-            .overlay(alignment: .leading) {
-                if selected {
-                    Capsule()
-                        .fill(AppTheme.accent)
-                        .frame(width: 2)
-                        .padding(.vertical, 8)
-                }
-            }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .padding(.horizontal, 8)
         }
@@ -220,7 +221,7 @@ private struct StudioFooter: View {
     @Bindable var session: AppSessionModel
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 16) {
             if session.needsScreenPermissionUI {
                 Button {
                     session.openPermissions()
@@ -232,11 +233,14 @@ private struct StudioFooter: View {
                 .buttonStyle(.plain)
             }
 
-            Text(L10n.t("⌃⌘R record · ⌃⌘P pause · Esc cancels countdown", es: "⌃⌘R grabar · ⌃⌘P pausa · Esc cancela cuenta atrás"))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(AppTheme.onSurface.opacity(0.45))
+            HStack(spacing: 14) {
+                shortcutHint("⌃⌘R", L10n.t("record", es: "grabar"))
+                shortcutHint("⌃⌘P", L10n.t("pause", es: "pausa"))
+                shortcutHint("Esc", L10n.t("cancels countdown", es: "cancela cuenta atrás"))
+            }
+            .opacity(0.72)
 
-            Spacer()
+            Spacer(minLength: 8)
 
             Button(L10n.t("Cancel", es: "Cancelar")) {
                 session.cancelToIdle()
@@ -247,10 +251,13 @@ private struct StudioFooter: View {
                 Task { await session.startRecording() }
             } label: {
                 HStack(spacing: 10) {
-                    Circle()
-                        .fill(AppTheme.recordingRed)
-                        .frame(width: 10, height: 10)
-                        .shadow(color: AppTheme.recordingRed.opacity(0.8), radius: 6)
+                    TimelineView(.animation(minimumInterval: 0.8, paused: false)) { context in
+                        let pulse = (sin(context.date.timeIntervalSinceReferenceDate * 4) + 1) * 0.5
+                        Circle()
+                            .fill(AppTheme.recordingRed)
+                            .frame(width: 8, height: 8)
+                            .shadow(color: AppTheme.recordingRed.opacity(0.55 + pulse * 0.35), radius: 4 + pulse * 3)
+                    }
                     Text(L10n.t("Start Recording", es: "Iniciar grabación"))
                 }
             }
@@ -261,9 +268,30 @@ private struct StudioFooter: View {
         }
         .padding(.horizontal, 24)
         .frame(height: AppTheme.footerHeight)
-        .background(AppTheme.surface.opacity(0.50))
+        .background(AppTheme.surfaceLow.opacity(0.92))
         .overlay(alignment: .top) {
-            Rectangle().fill(AppTheme.outline).frame(height: 1)
+            Rectangle().fill(AppTheme.outline.opacity(0.7)).frame(height: 1)
+        }
+    }
+
+    private func shortcutHint(_ keys: String, _ label: String) -> some View {
+        HStack(spacing: 6) {
+            Text(keys)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(AppTheme.onSurface.opacity(0.75))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(AppTheme.surfaceContainer)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(AppTheme.outline, lineWidth: 1)
+                )
+            Text(label)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(AppTheme.onSurfaceVariant)
         }
     }
 }
@@ -273,15 +301,24 @@ private struct StudioFooter: View {
 private struct VideoSourcesStage: View {
     @Bindable var session: AppSessionModel
 
+    private var sourceColumns: [GridItem] {
+        [
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14),
+        ]
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 28) {
                 HStack(alignment: .center, spacing: 12) {
                     Text(L10n.t("Select the recording source", es: "Selecciona la fuente de grabación"))
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.system(size: 24, weight: .semibold))
                         .tracking(-0.3)
                         .foregroundStyle(AppTheme.onSurface)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     if session.permissions.hasScreenAccess {
                         Button {
@@ -297,20 +334,13 @@ private struct VideoSourcesStage: View {
                     Text(error)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(AppTheme.warning)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AppTheme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                        .background(AppTheme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10),
-                    ],
-                    spacing: 10
-                ) {
+                LazyVGrid(columns: sourceColumns, spacing: 14) {
                     ForEach(session.displays) { display in
                         SourceCard(
                             title: display.name,
@@ -340,7 +370,8 @@ private struct VideoSourcesStage: View {
                         subtitle: session.selectedRegion?.subtitle ?? CaptureSourceKind.region.subtitle,
                         systemImage: CaptureSourceKind.region.systemImage,
                         selected: session.selectedSource == .region,
-                        enabled: session.permissions.hasScreenAccess && !session.isSelectingRegion
+                        enabled: session.permissions.hasScreenAccess && !session.isSelectingRegion,
+                        dashed: true
                     ) {
                         session.beginRegionSelection()
                     }
@@ -361,20 +392,134 @@ private struct VideoSourcesStage: View {
                 }
 
                 OutputSettingsCard(session: session)
+
+                RecentRecordingsCard(session: session)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 16)
-            .padding(.bottom, 20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 32)
+            .padding(.top, 28)
+            .padding(.bottom, 40)
+            .frame(maxWidth: AppTheme.studioContentMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.automatic)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(AppTheme.background)
         .task {
+            session.refreshRecordings()
             if session.permissions.hasScreenAccess {
                 await session.refreshCaptureSources()
             }
         }
+        .onAppear { session.refreshRecordings() }
+    }
+}
+
+private struct RecentRecordingsCard: View {
+    @Bindable var session: AppSessionModel
+
+    private var recent: [RecordingItem] {
+        Array(session.recordings.prefix(8))
+    }
+
+    private var recentColumns: [GridItem] {
+        [
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14),
+        ]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(L10n.t("Recent recordings", es: "Últimas grabaciones"))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(AppTheme.onSurface)
+                Spacer(minLength: 8)
+                if !session.recordings.isEmpty {
+                    Button {
+                        session.section = .recordings
+                        session.showsPermissionsModal = false
+                        session.phase = .configuring
+                    } label: {
+                        Text(L10n.t("See all", es: "Ver todas"))
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(CompactGhostButtonStyle())
+                }
+            }
+
+            if recent.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "video")
+                        .font(.system(size: 18))
+                        .foregroundStyle(AppTheme.onSurface.opacity(0.3))
+                    Text(L10n.t("No recordings yet. They will show up here after you record.", es: "Aún no hay grabaciones. Aparecerán aquí cuando grabes."))
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppTheme.onSurface.opacity(0.55))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(AppTheme.surfaceHigh)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(AppTheme.outline, lineWidth: 1)
+                )
+            } else {
+                LazyVGrid(columns: recentColumns, spacing: 14) {
+                    ForEach(recent) { item in
+                        recentRecordingCell(item)
+                    }
+                }
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func recentRecordingCell(_ item: RecordingItem) -> some View {
+        Button {
+            Task { await session.openEditor(for: item.url) }
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack {
+                    AppTheme.surfaceLowest
+                    Image(systemName: "video.fill")
+                        .font(.system(size: 28, weight: .regular))
+                        .foregroundStyle(AppTheme.onSurface.opacity(0.22))
+                }
+                .frame(maxWidth: .infinity)
+                .aspectRatio(16 / 9, contentMode: .fit)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(AppTheme.onSurface)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("\(item.dateLabel) · \(item.sizeLabel)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(AppTheme.onSurfaceVariant)
+                        .lineLimit(1)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(AppTheme.surfaceHigh)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(AppTheme.outline, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(session.isBusy)
+        .help(L10n.t("Open in editor", es: "Abrir en el editor"))
     }
 }
 
@@ -867,6 +1012,12 @@ private struct RecordingsStage: View {
 
             Spacer()
 
+            Button(L10n.t("Edit", es: "Editar")) {
+                Task { await session.openEditor(for: item.url) }
+            }
+            .buttonStyle(CompactGhostButtonStyle())
+            .disabled(session.isBusy)
+
             Button(L10n.t("Open", es: "Abrir")) {
                 RecordingsLibrary.open(item.url)
             }
@@ -991,11 +1142,19 @@ private struct SavedStage: View {
                 .buttonStyle(GhostButtonStyle())
 
                 Button {
+                    Task { await session.openEditor(for: url) }
+                } label: {
+                    Label(L10n.t("Edit", es: "Editar"), systemImage: "slider.horizontal.3")
+                }
+                .buttonStyle(PrimaryActionButtonStyle())
+                .disabled(session.isBusy)
+
+                Button {
                     session.newRecording()
                 } label: {
                     Label(L10n.t("New recording", es: "Nueva grabación"), systemImage: "plus")
                 }
-                .buttonStyle(PrimaryActionButtonStyle())
+                .buttonStyle(GhostButtonStyle())
             }
         }
         .padding(24)
@@ -1012,57 +1171,56 @@ private struct SourceCard: View {
     let systemImage: String
     let selected: Bool
     var enabled: Bool = true
+    var dashed: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(selected ? AppTheme.accent : AppTheme.onSurface.opacity(enabled ? 0.45 : 0.25))
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(selected ? AppTheme.accent : AppTheme.onSurfaceVariant)
                     .frame(width: 36, height: 36)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(selected ? AppTheme.accentSoft : Color.white.opacity(0.04))
+                            .fill(selected ? AppTheme.accentSoft : AppTheme.surfaceHighest.opacity(0.55))
                     )
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(AppTheme.onSurface.opacity(enabled ? 1 : 0.45))
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                     Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(AppTheme.onSurface.opacity(enabled ? 0.55 : 0.32))
-                        .lineLimit(1)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(AppTheme.onSurfaceVariant.opacity(enabled ? 1 : 0.5))
+                        .lineLimit(2)
                 }
-
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 16))
+                        .font(.system(size: 18))
                         .foregroundStyle(AppTheme.accent)
+                        .symbolRenderingMode(.hierarchical)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(AppTheme.card)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(selected ? AppTheme.accentSoft.opacity(0.65) : AppTheme.surfaceHigh)
             )
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(AppTheme.accent.opacity(0.05))
-                }
-            }
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selected ? AppTheme.accent : AppTheme.outline, lineWidth: selected ? 1.5 : 1)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        selected ? AppTheme.accent : AppTheme.outline,
+                        style: StrokeStyle(lineWidth: selected ? 2 : 1, dash: dashed && !selected ? [5, 4] : [])
+                    )
             )
             .opacity(enabled ? 1 : 0.7)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -1073,13 +1231,22 @@ private struct OutputSettingsCard: View {
     @Bindable var session: AppSessionModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(L10n.t("Output settings", es: "Ajustes de salida"), systemImage: "slider.horizontal.3")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(AppTheme.onSurface)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(AppTheme.onSurfaceVariant)
+                Text(L10n.t("Output settings", es: "Ajustes de salida"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AppTheme.onSurface)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .background(AppTheme.surfaceLow)
 
-            HStack(spacing: 12) {
-                compactSetting(
+            HStack(alignment: .top, spacing: 0) {
+                bentoColumn(
                     title: L10n.t("Resolution", es: "Resolución"),
                     subtitle: L10n.t("Output scale", es: "Escala de salida")
                 ) {
@@ -1089,10 +1256,15 @@ private struct OutputSettingsCard: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                compactSetting(
+                Rectangle()
+                    .fill(AppTheme.outline)
+                    .frame(width: 1)
+                    .padding(.vertical, 8)
+
+                bentoColumn(
                     title: L10n.t("Frame rate", es: "Fotogramas"),
                     subtitle: L10n.t("Capture FPS", es: "FPS de captura")
                 ) {
@@ -1102,10 +1274,15 @@ private struct OutputSettingsCard: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                compactSetting(
+                Rectangle()
+                    .fill(AppTheme.outline)
+                    .frame(width: 1)
+                    .padding(.vertical, 8)
+
+                bentoColumn(
                     title: L10n.t("Countdown", es: "Cuenta atrás"),
                     subtitle: L10n.t("Before recording", es: "Antes de grabar")
                 ) {
@@ -1115,43 +1292,36 @@ private struct OutputSettingsCard: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            .background(AppTheme.surfaceContainer)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.03))
-        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(AppTheme.outline, lineWidth: 1)
         )
     }
 
-    private func compactSetting<Content: View>(
+    private func bentoColumn<Content: View>(
         title: String,
         subtitle: String,
         @ViewBuilder control: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(AppTheme.onSurface)
             Text(subtitle)
-                .font(.system(size: 10))
-                .foregroundStyle(AppTheme.onSurface.opacity(0.45))
+                .font(.system(size: 12))
+                .foregroundStyle(AppTheme.onSurfaceVariant)
+                .padding(.bottom, 10)
             control()
-                .controlSize(.small)
+                .controlSize(.regular)
         }
-        .padding(10)
+        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(0.03))
-        )
     }
 }
 
@@ -1183,17 +1353,17 @@ private struct PrimaryActionButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 11, weight: .bold))
-            .tracking(0.5)
+            .font(.system(size: 12, weight: .bold))
+            .tracking(0.4)
             .textCase(.uppercase)
             .foregroundStyle(foreground)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(fill.opacity(configuration.isPressed ? 0.88 : 1))
             )
-            .shadow(color: fill.opacity(0.30), radius: 10, y: 3)
+            .shadow(color: AppTheme.accentGlow, radius: configuration.isPressed ? 8 : 14, y: 2)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
     }
 }

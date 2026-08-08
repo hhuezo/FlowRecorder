@@ -14,6 +14,7 @@ struct ContentView: View {
             .background(
                 WindowAccessor { window in
                     RecordingHUDController.shared.attachStudioWindow(window)
+                    StudioWindowController.attach(window)
                 }
             )
     }
