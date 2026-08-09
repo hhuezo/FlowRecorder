@@ -101,6 +101,12 @@ final class EditorSessionModel {
     var pendingCalloutKind: CalloutKind = .rectangle
     private var calloutTransformUndoPushed = false
 
+    /// Draft fields for the Titles tool (editable before insert; text stays editable as callouts).
+    var draftTitleText: String = L10n.t("My title", es: "Mi título")
+    var draftSubtitleText: String = ""
+    var draftTitleBackgroundHex: String = "#0F1115"
+    var draftTitleBackgroundImagePath: String?
+
     var isExporting = false
     var exportProgress: Double = 0
     var lastError: String?
@@ -1741,7 +1747,7 @@ final class EditorSessionModel {
             selectedTool = .shapes
             pendingCalloutKind = kind
         }
-        commitChange(rebuild: false)
+        commitChange(rebuild: kind == .blur)
     }
 
     func relocateCallout(id: Callout.ID, toTrackID: UUID?, start: TimeInterval, end: TimeInterval) {
@@ -1767,7 +1773,9 @@ final class EditorSessionModel {
         guard let id = selectedCalloutID, let index = project.callouts.firstIndex(where: { $0.id == id }) else { return }
         pushUndo()
         update(&project.callouts[index])
-        commitChange(rebuild: false)
+        // Privacy blur is baked in the CI compositor — rebuild so radius/timing update live.
+        let needsRebuild = project.callouts[index].kind == .blur
+        commitChange(rebuild: needsRebuild)
     }
 
     func beginCalloutTransform() {
@@ -1826,7 +1834,10 @@ final class EditorSessionModel {
 
     func endCalloutTransform() {
         calloutTransformUndoPushed = false
-        commitChange(rebuild: false)
+        let needsRebuild = selectedCalloutID.flatMap { id in
+            project.callouts.first(where: { $0.id == id })?.kind == .blur
+        } ?? false
+        commitChange(rebuild: needsRebuild)
     }
 
     func beginCalloutTimingEdit() {

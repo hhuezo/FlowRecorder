@@ -14,6 +14,17 @@ enum TransitionCompositorEffect: Sendable {
     case push(from: CMPersistentTrackID, to: CMPersistentTrackID)
 }
 
+/// Normalized privacy blur rect (top-left origin, 0...1), applied with CIGaussianBlur.
+struct PrivacyBlurRegion: Sendable {
+    let start: TimeInterval
+    let end: TimeInterval
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+    let radius: Double
+}
+
 final class TransitionCompositionInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
     let timeRange: CMTimeRange
     let enablePostProcessing: Bool
@@ -25,6 +36,7 @@ final class TransitionCompositionInstruction: NSObject, AVVideoCompositionInstru
     let chromaKeyEnabled: Bool
     let chromaKeyHex: String
     let chromaTolerance: Double
+    let blurRegions: [PrivacyBlurRegion]
 
     init(
         timeRange: CMTimeRange,
@@ -33,7 +45,8 @@ final class TransitionCompositionInstruction: NSObject, AVVideoCompositionInstru
         enablePostProcessing: Bool = false,
         chromaKeyEnabled: Bool = false,
         chromaKeyHex: String = "#00FF00",
-        chromaTolerance: Double = 0.28
+        chromaTolerance: Double = 0.28,
+        blurRegions: [PrivacyBlurRegion] = []
     ) {
         self.timeRange = timeRange
         self.effect = effect
@@ -42,6 +55,7 @@ final class TransitionCompositionInstruction: NSObject, AVVideoCompositionInstru
         self.chromaKeyEnabled = chromaKeyEnabled
         self.chromaKeyHex = chromaKeyHex
         self.chromaTolerance = chromaTolerance
+        self.blurRegions = blurRegions
         containsTweening = true
         passthroughTrackID = kCMPersistentTrackID_Invalid
         switch effect {
@@ -168,8 +182,45 @@ final class TransitionVideoCompositor: NSObject, AVVideoCompositing {
             result = movedTo.composited(over: movedFrom.composited(over: black)).cropped(to: extent)
         }
 
-        ciContext.render(result, to: output, bounds: extent, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let blurred = Self.applyPrivacyBlurs(
+            result,
+            regions: instruction.blurRegions,
+            at: request.compositionTime.seconds,
+            extent: extent
+        )
+        ciContext.render(blurred, to: output, bounds: extent, colorSpace: CGColorSpaceCreateDeviceRGB())
         request.finish(withComposedVideoFrame: output)
+    }
+
+    /// Gaussian-blur normalized rects (top-left UI coords → CI bottom-left).
+    private static func applyPrivacyBlurs(
+        _ image: CIImage,
+        regions: [PrivacyBlurRegion],
+        at time: TimeInterval,
+        extent: CGRect
+    ) -> CIImage {
+        guard !regions.isEmpty else { return image }
+        var output = image
+        for region in regions where time >= region.start && time <= region.end {
+            let w = max(region.width * extent.width, 1)
+            let h = max(region.height * extent.height, 1)
+            let x = region.x * extent.width
+            // Callouts use top-left; CI uses bottom-left.
+            let y = extent.height - (region.y * extent.height) - h
+            let rect = CGRect(x: x, y: y, width: w, height: h).integral
+                .intersection(extent)
+            guard rect.width > 1, rect.height > 1 else { continue }
+
+            // CIGaussianBlur softens edges; clamp + crop keeps the patch in place.
+            let sigma = max(region.radius * 0.55, 2)
+            let patch = image
+                .cropped(to: rect)
+                .clampedToExtent()
+                .applyingGaussianBlur(sigma: sigma)
+                .cropped(to: rect)
+            output = patch.composited(over: output)
+        }
+        return output.cropped(to: extent)
     }
 
     private func fitted(

@@ -453,22 +453,56 @@ struct InspectorPanelView: View {
     @ViewBuilder
     private var titlesToolOptions: some View {
         Text(L10n.t(
-            "Insert intro/outro cards or a lower-third title.",
-            es: "Inserta tarjetas de intro/outro o un título en tercios inferiores."
+            "Write your text, then insert. Intro/outro text stays editable on the canvas.",
+            es: "Escribe el texto y luego inserta. En intro/outro el texto se puede editar en el canvas."
         ))
         .font(.system(size: 11))
         .foregroundStyle(AppTheme.onSurface.opacity(0.6))
         .fixedSize(horizontal: false, vertical: true)
 
+        TextField(
+            L10n.t("Title", es: "Título"),
+            text: $editor.draftTitleText
+        )
+        .textFieldStyle(.roundedBorder)
+
+        TextField(
+            L10n.t("Subtitle (optional)", es: "Subtítulo (opcional)"),
+            text: $editor.draftSubtitleText
+        )
+        .textFieldStyle(.roundedBorder)
+
+        colorRow(
+            title: L10n.t("Background color", es: "Color de fondo"),
+            hex: editor.draftTitleBackgroundHex
+        ) { hex in
+            editor.draftTitleBackgroundHex = hex
+            editor.clearTitleBackgroundImage()
+        }
+
+        if let path = editor.draftTitleBackgroundImagePath {
+            Text(URL(fileURLWithPath: path).lastPathComponent)
+                .font(.system(size: 11))
+                .foregroundStyle(AppTheme.onSurface.opacity(0.7))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button(L10n.t("Remove background image", es: "Quitar imagen de fondo")) {
+                editor.clearTitleBackgroundImage()
+            }
+            .buttonStyle(EditorChromeButtonStyle())
+        } else {
+            Button {
+                editor.pickTitleBackgroundImage()
+            } label: {
+                Label(L10n.t("Background image…", es: "Imagen de fondo…"), systemImage: "photo")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(EditorChromeButtonStyle())
+        }
+
         ForEach(TitleCardKind.allCases) { kind in
             Button {
-                let title: String
-                switch kind {
-                case .intro: title = L10n.t("Tutorial", es: "Tutorial")
-                case .outro: title = L10n.t("Thanks for watching", es: "Gracias por ver")
-                case .lowerThird: title = L10n.t("Title", es: "Título")
-                }
-                editor.insertTitleCard(kind: kind, title: title, subtitle: kind == .intro ? "FlowRecorder" : nil)
+                editor.insertTitleCard(kind: kind)
             } label: {
                 Label(kind.label, systemImage: "text.below.photo")
                     .frame(maxWidth: .infinity)

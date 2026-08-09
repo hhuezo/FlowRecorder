@@ -549,15 +549,15 @@ private struct InteractiveCalloutView: View {
             .frame(width: frameWidth, height: frameHeight)
             .clipped()
         case .blur:
+            // Real blur is applied in the video compositor; this is only the editable frame.
             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(.ultraThinMaterial)
+                .fill(Color.white.opacity(selected ? 0.06 : 0.03))
                 .overlay(
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.white.opacity(0.08))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+                        .strokeBorder(
+                            Color.white.opacity(selected ? 0.85 : 0.45),
+                            style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                        )
                 )
                 .frame(width: frameWidth, height: frameHeight)
         case .rectangle, .rounded, .circle, .arrow, .speechBubble:

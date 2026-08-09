@@ -1,24 +1,35 @@
 import AppKit
 import AVFoundation
 import Foundation
+import UniformTypeIdentifiers
 
 extension EditorSessionModel {
     // MARK: - Titles
 
-    func insertTitleCard(kind: TitleCardKind, title: String, subtitle: String?) {
+    /// Inserts intro/outro as background clip + editable text callouts, or a lower-third text callout.
+    func insertTitleCard(kind: TitleCardKind, title: String? = nil, subtitle: String? = nil) {
+        let titleText = (title ?? draftTitleText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let subtitleText = (subtitle ?? draftSubtitleText).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !titleText.isEmpty else {
+            lastError = L10n.t("Enter a title first.", es: "Escribe un título primero.")
+            return
+        }
+
         if kind == .lowerThird {
             pushUndo()
-            addCallout(.text)
-            if var callout = selectedCallout {
-                callout.text = title
-                callout.x = 0.06
-                callout.y = 0.78
-                callout.width = 0.55
-                callout.height = 0.12
-                if let idx = project.callouts.firstIndex(where: { $0.id == callout.id }) {
-                    project.callouts[idx] = callout
-                }
-            }
+            let trackID = makeNewOverlayVideoTrack(named: L10n.t("Text", es: "Texto"))
+            var callout = Callout.make(kind: .text, at: currentTime, trackID: trackID)
+            callout.text = titleText
+            callout.x = 0.06
+            callout.y = 0.78
+            callout.width = 0.55
+            callout.height = 0.12
+            callout.fontSize = 32
+            project.callouts.append(callout)
+            selectedCalloutID = callout.id
+            selectedTool = .text
+            selectedTrackID = trackID
+            lastError = nil
             commitChange(rebuild: false)
             return
         }
@@ -28,13 +39,31 @@ extension EditorSessionModel {
         let size = project.renderSize.cgSize
         let url: URL
         do {
-            url = try TitleCardGenerator.generate(
-                title: title,
-                subtitle: subtitle,
-                size: size,
-                duration: duration,
-                into: folder
-            )
+            if let imagePath = draftTitleBackgroundImagePath,
+               FileManager.default.fileExists(atPath: imagePath) {
+                let localImage: URL
+                if imagePath.hasPrefix(folder.path) {
+                    localImage = URL(fileURLWithPath: imagePath)
+                } else {
+                    localImage = try ProjectStore.importMediaFile(
+                        URL(fileURLWithPath: imagePath),
+                        intoProjectAt: projectURL
+                    )
+                }
+                url = try StillMediaFactory.movieURL(
+                    fromImageURL: localImage,
+                    size: size,
+                    duration: duration,
+                    into: folder
+                )
+            } else {
+                url = try TitleCardGenerator.generateBackground(
+                    size: size,
+                    duration: duration,
+                    backgroundHex: draftTitleBackgroundHex,
+                    into: folder
+                )
+            }
         } catch {
             lastError = error.localizedDescription
             return
@@ -57,29 +86,12 @@ extension EditorSessionModel {
             commitChange(rebuild: true)
             return
         }
+
         let start: TimeInterval = kind == .outro ? max(project.timelineDuration, 0) : 0
         if kind == .intro {
-            for t in project.tracks.indices {
-                for c in project.tracks[t].clips.indices {
-                    project.tracks[t].clips[c].timelineStart += duration
-                }
-            }
-            for i in project.callouts.indices {
-                project.callouts[i].start += duration
-                project.callouts[i].end += duration
-            }
-            for i in project.zoomKeyframes.indices {
-                project.zoomKeyframes[i].start += duration
-                project.zoomKeyframes[i].end += duration
-            }
-            for i in project.markers.indices {
-                project.markers[i].time += duration
-            }
-            for i in project.captions.indices {
-                project.captions[i].start += duration
-                project.captions[i].end += duration
-            }
+            shiftTimelineContent(by: duration)
         }
+
         let clip = TimelineClip(
             id: UUID(),
             mediaPath: url.path,
@@ -88,10 +100,117 @@ extension EditorSessionModel {
             timelineStart: kind == .outro ? start : 0
         )
         project.tracks[trackIndex].clips.append(clip)
+
+        let cardStart = kind == .outro ? start : 0
+        let cardEnd = cardStart + duration
+        let titleCallout = makeTitleTextCallout(
+            text: titleText,
+            trackID: trackID,
+            start: cardStart,
+            end: cardEnd,
+            x: 0.1,
+            y: subtitleText.isEmpty ? 0.42 : 0.38,
+            width: 0.8,
+            height: 0.16,
+            fontSize: 48
+        )
+        project.callouts.append(titleCallout)
+        selectedCalloutID = titleCallout.id
+
+        if !subtitleText.isEmpty {
+            let sub = makeTitleTextCallout(
+                text: subtitleText,
+                trackID: trackID,
+                start: cardStart,
+                end: cardEnd,
+                x: 0.15,
+                y: 0.56,
+                width: 0.7,
+                height: 0.1,
+                fontSize: 28
+            )
+            project.callouts.append(sub)
+        }
+
         selectedClipID = clip.id
         selectedTrackID = trackID
+        selectedTool = .text
         lastError = nil
         commitChange(rebuild: true)
+        seek(to: cardStart)
+    }
+
+    func pickTitleBackgroundImage() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.image, .png, .jpeg, .gif, .webP, .tiff, .heic]
+        panel.prompt = L10n.t("Choose", es: "Elegir")
+        panel.message = L10n.t(
+            "Choose a background image for the title card",
+            es: "Elige una imagen de fondo para la tarjeta de título"
+        )
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        draftTitleBackgroundImagePath = url.path
+    }
+
+    func clearTitleBackgroundImage() {
+        draftTitleBackgroundImagePath = nil
+    }
+
+    private func shiftTimelineContent(by duration: TimeInterval) {
+        for t in project.tracks.indices {
+            for c in project.tracks[t].clips.indices {
+                project.tracks[t].clips[c].timelineStart += duration
+            }
+        }
+        for i in project.callouts.indices {
+            project.callouts[i].start += duration
+            project.callouts[i].end += duration
+        }
+        for i in project.zoomKeyframes.indices {
+            project.zoomKeyframes[i].start += duration
+            project.zoomKeyframes[i].end += duration
+        }
+        for i in project.markers.indices {
+            project.markers[i].time += duration
+        }
+        for i in project.captions.indices {
+            project.captions[i].start += duration
+            project.captions[i].end += duration
+        }
+        for i in project.transitions.indices {
+            // Transitions are anchored to clip IDs; clip times already shifted.
+            _ = i
+        }
+    }
+
+    private func makeTitleTextCallout(
+        text: String,
+        trackID: UUID,
+        start: TimeInterval,
+        end: TimeInterval,
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        fontSize: Double
+    ) -> Callout {
+        var callout = Callout.make(kind: .text, at: start, trackID: trackID)
+        callout.end = end
+        callout.text = text
+        callout.x = x
+        callout.y = y
+        callout.width = width
+        callout.height = height
+        callout.fontSize = fontSize
+        callout.colorHex = "#FFFFFF"
+        callout.textColorHex = "#FFFFFF"
+        callout.strokeEnabled = true
+        callout.strokeColorHex = "#000000"
+        callout.textAlignment = .center
+        return callout
     }
 
     // MARK: - Markers

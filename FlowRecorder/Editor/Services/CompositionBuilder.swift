@@ -190,6 +190,7 @@ enum CompositionBuilder {
         let duration = max(endTime, CMTime(seconds: 0.01, preferredTimescale: 600))
         let fps = max(project.frameRate, 1)
 
+        let hasPrivacyBlur = project.callouts.contains(where: { $0.kind == .blur })
         let needsVideoComposition =
             applyZoomInComposition
             || includeOverlayLayers
@@ -198,11 +199,13 @@ enum CompositionBuilder {
             || videoCompTracks.contains(where: { !$0.opacityRamps.isEmpty })
             || videoCompTracks.contains(where: { $0.layout != nil })
             || !transitionWindows.isEmpty
+            || hasPrivacyBlur
             || (includeOverlayLayers && project.exportSettings.burnInCaptions && !project.captions.isEmpty)
 
         let videoComposition: AVMutableVideoComposition?
         if needsVideoComposition, !videoCompTracks.isEmpty {
-            if !transitionWindows.isEmpty {
+            // Privacy blur needs the CI compositor (Gaussian), same path as transitions.
+            if !transitionWindows.isEmpty || hasPrivacyBlur {
                 videoComposition = try makeTransitionVideoComposition(
                     videoCompTracks: videoCompTracks,
                     transitionWindows: transitionWindows,
@@ -366,7 +369,12 @@ enum CompositionBuilder {
             videoLayer.frame = parent.bounds
             let overlay = CALayer()
             overlay.frame = parent.bounds
-            addCalloutLayers(project.callouts, to: overlay, renderSize: renderSize, duration: totalSeconds)
+            addCalloutLayers(
+                project.callouts.filter { $0.kind != .blur },
+                to: overlay,
+                renderSize: renderSize,
+                duration: totalSeconds
+            )
             if project.exportSettings.burnInCaptions {
                 addCaptionLayers(project.captions, to: overlay, renderSize: renderSize, duration: totalSeconds)
             }
@@ -388,6 +396,21 @@ enum CompositionBuilder {
         }
 
         return videoComposition
+    }
+
+    private static func privacyBlurRegions(from callouts: [Callout]) -> [PrivacyBlurRegion] {
+        callouts.compactMap { callout in
+            guard callout.kind == .blur else { return nil }
+            return PrivacyBlurRegion(
+                start: callout.start,
+                end: callout.end,
+                x: callout.x,
+                y: callout.y,
+                width: callout.width,
+                height: callout.height,
+                radius: callout.blurRadius
+            )
+        }
     }
 
     /// Transitions via custom CI compositor (required for mixed codecs like H.264 + HEVC).
@@ -422,10 +445,17 @@ enum CompositionBuilder {
             points.insert(min(max(window.start, 0), totalSeconds))
             points.insert(min(max(window.end, 0), totalSeconds))
         }
-        let boundaries = points.sorted()
 
         let useOverlays = includeOverlayLayers
             && needsCoreAnimationOverlays(project: project, cursorEvents: cursorEvents)
+        let blurRegions = privacyBlurRegions(from: project.callouts)
+
+        // Also cut at blur edges so radius/time changes don't span one huge instruction.
+        for region in blurRegions {
+            points.insert(min(max(region.start, 0), totalSeconds))
+            points.insert(min(max(region.end, 0), totalSeconds))
+        }
+        let boundaries = points.sorted()
 
         var instructions: [AVVideoCompositionInstructionProtocol] = []
         var cursor = CMTime.zero
@@ -485,7 +515,8 @@ enum CompositionBuilder {
                     enablePostProcessing: useOverlays,
                     chromaKeyEnabled: chromaClip != nil,
                     chromaKeyHex: chromaClip?.chromaKeyHex ?? "#00FF00",
-                    chromaTolerance: chromaClip?.chromaTolerance ?? 0.28
+                    chromaTolerance: chromaClip?.chromaTolerance ?? 0.28,
+                    blurRegions: blurRegions
                 )
             )
         }
@@ -500,7 +531,8 @@ enum CompositionBuilder {
                     enablePostProcessing: useOverlays,
                     chromaKeyEnabled: chromaClip != nil,
                     chromaKeyHex: chromaClip?.chromaKeyHex ?? "#00FF00",
-                    chromaTolerance: chromaClip?.chromaTolerance ?? 0.28
+                    chromaTolerance: chromaClip?.chromaTolerance ?? 0.28,
+                    blurRegions: blurRegions
                 )
             ]
         }
@@ -514,7 +546,13 @@ enum CompositionBuilder {
             videoLayer.frame = parent.bounds
             let overlay = CALayer()
             overlay.frame = parent.bounds
-            addCalloutLayers(project.callouts, to: overlay, renderSize: canvasSize, duration: totalSeconds)
+            // Blur is applied in CI; keep other callouts as CA overlays.
+            addCalloutLayers(
+                project.callouts.filter { $0.kind != .blur },
+                to: overlay,
+                renderSize: canvasSize,
+                duration: totalSeconds
+            )
             if project.exportSettings.burnInCaptions {
                 addCaptionLayers(project.captions, to: overlay, renderSize: canvasSize, duration: totalSeconds)
             }

@@ -2,8 +2,36 @@ import AppKit
 import AVFoundation
 import Foundation
 
-/// Renders solid title cards to silent H.264 MOV clips for the timeline.
+/// Renders title backgrounds to silent H.264 MOV clips for the timeline.
+/// Title/subtitle text is added separately as editable callouts.
 enum TitleCardGenerator {
+    /// Solid (or accent-bar) background without baked-in text.
+    static func generateBackground(
+        size: CGSize,
+        duration: TimeInterval,
+        backgroundHex: String = "#0F1115",
+        accentHex: String = "#2563EB",
+        showAccentBar: Bool = true,
+        into folder: URL
+    ) throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stamp = Int(Date().timeIntervalSince1970)
+        let output = folder.appendingPathComponent("TitleBG-\(stamp).mov")
+        if FileManager.default.fileExists(atPath: output.path) {
+            try FileManager.default.removeItem(at: output)
+        }
+        let even = evenSize(size)
+        let image = renderBackgroundImage(
+            size: even,
+            backgroundHex: backgroundHex,
+            accentHex: accentHex,
+            showAccentBar: showAccentBar
+        )
+        try writeSilentVideo(image: image, size: even, duration: max(duration, 0.5), to: output)
+        return output
+    }
+
+    /// Legacy helper: baked title card (prefer background + callouts for editability).
     static func generate(
         title: String,
         subtitle: String?,
@@ -41,6 +69,35 @@ enum TitleCardGenerator {
             width: max(floor(size.width / 2) * 2, 2),
             height: max(floor(size.height / 2) * 2, 2)
         )
+    }
+
+    private static func renderBackgroundImage(
+        size: CGSize,
+        backgroundHex: String,
+        accentHex: String,
+        showAccentBar: Bool
+    ) -> CGImage {
+        let width = Int(max(size.width, 2).rounded())
+        let height = Int(max(size.height, 2).rounded())
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            fatalError("TitleCardGenerator: cannot create context")
+        }
+        ctx.setFillColor(EditorColor.cgColor(hex: backgroundHex))
+        ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        if showAccentBar {
+            ctx.setFillColor(EditorColor.cgColor(hex: accentHex, alpha: 0.85))
+            ctx.fill(CGRect(x: 0, y: CGFloat(height) * 0.42, width: CGFloat(width), height: 4))
+        }
+        return ctx.makeImage()!
     }
 
     private static func renderImage(
