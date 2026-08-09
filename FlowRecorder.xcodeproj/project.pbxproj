@@ -271,9 +271,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = FlowRecorder;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
+				INFOPLIST_KEY_NSCameraUsageDescription = "FlowRecorder usa la cámara para grabar un picture-in-picture junto con la pantalla.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 FlowRecorder. Todos los derechos reservados.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "FlowRecorder necesita el micrófono para grabar tu voz junto con la pantalla.";
 				INFOPLIST_KEY_NSScreenCaptureUsageDescription = "FlowRecorder necesita grabar la pantalla para capturar el área o monitor que elijas.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "FlowRecorder usa el reconocimiento de voz para generar subtítulos automáticos.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -309,9 +311,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = FlowRecorder;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
+				INFOPLIST_KEY_NSCameraUsageDescription = "FlowRecorder usa la cámara para grabar un picture-in-picture junto con la pantalla.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 FlowRecorder. Todos los derechos reservados.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "FlowRecorder necesita el micrófono para grabar tu voz junto con la pantalla.";
 				INFOPLIST_KEY_NSScreenCaptureUsageDescription = "FlowRecorder necesita grabar la pantalla para capturar el área o monitor que elijas.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "FlowRecorder usa el reconocimiento de voz para generar subtítulos automáticos.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

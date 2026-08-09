@@ -54,6 +54,8 @@ enum CompositionBuilder {
         let needsAlphaCompositing =
             !project.transitions.isEmpty
             || videoTracks.contains { $0.effectiveOpacity < 0.999 }
+            || videoTracks.contains { $0.clips.contains(where: \.hasCustomLayout) }
+            || videoTracks.contains { $0.clips.contains(where: \.chromaKeyEnabled) }
 
         if !needsAlphaCompositing {
             videoCompTracks = buildTopmostFlattenedVideoCompTrack(
@@ -81,6 +83,7 @@ enum CompositionBuilder {
         var mixParams: [AVMutableAudioMixInputParameters] = []
 
         if project.audioSeparated {
+            let voiceBusy = voiceOccupiedRanges(project: project)
             for timelineTrack in audioTracks {
                 guard !timelineTrack.clips.isEmpty,
                       let compTrack = composition.addMutableTrack(
@@ -94,10 +97,36 @@ enum CompositionBuilder {
                     insertAudioClip(clip, into: compTrack, endTime: &endTime)
                 }
 
+                var trackGain = timelineTrack.effectiveVolume
+                trackGain *= micProcessingGain(
+                    isMicrophone: timelineTrack.name.localizedCaseInsensitiveContains("mic")
+                        || timelineTrack.name.localizedCaseInsensitiveContains("micrófono"),
+                    settings: project.audioProcessing
+                )
                 let params = AVMutableAudioMixInputParameters(track: compTrack)
-                applyClipVolumes(
-                    clips,
-                    trackGain: timelineTrack.effectiveVolume,
+                let duck = (timelineTrack.isMusicTrack && project.musicDucking.enabled)
+                    ? Float(project.musicDucking.amount)
+                    : 1
+                if timelineTrack.isMusicTrack, project.musicDucking.enabled, !voiceBusy.isEmpty {
+                    applyDuckedVolumes(
+                        clips,
+                        trackGain: trackGain,
+                        duckAmount: duck,
+                        voiceRanges: voiceBusy,
+                        ducking: project.musicDucking,
+                        to: params
+                    )
+                } else {
+                    applyClipVolumes(
+                        clips,
+                        trackGain: trackGain,
+                        to: params
+                    )
+                }
+                applyTransitionAudioCrossfades(
+                    clips: clips,
+                    transitions: project.transitions,
+                    trackGain: trackGain,
                     to: params
                 )
                 mixParams.append(params)
@@ -126,15 +155,26 @@ enum CompositionBuilder {
                 let muted = streamIndex < project.attachedAudioMuted.count
                     ? project.attachedAudioMuted[streamIndex]
                     : false
-                let streamGain: Float = muted
+                var streamGain: Float = muted
                     ? 0
                     : Float(
                         streamIndex < project.attachedAudioVolumes.count
                             ? min(max(project.attachedAudioVolumes[streamIndex], 0), 1.5)
                             : 1
                     )
+                // Stream 1 is typically the microphone when both system + mic are recorded.
+                streamGain *= micProcessingGain(
+                    isMicrophone: streamIndex == 1,
+                    settings: project.audioProcessing
+                )
                 let params = AVMutableAudioMixInputParameters(track: compTrack)
                 applyClipVolumes(placed, trackGain: streamGain, to: params)
+                applyTransitionAudioCrossfades(
+                    clips: placed,
+                    transitions: project.transitions,
+                    trackGain: streamGain,
+                    to: params
+                )
                 mixParams.append(params)
             }
         }
@@ -156,7 +196,9 @@ enum CompositionBuilder {
             || videoCompTracks.count > 1
             || videoCompTracks.contains(where: { $0.opacity < 0.999 })
             || videoCompTracks.contains(where: { !$0.opacityRamps.isEmpty })
+            || videoCompTracks.contains(where: { $0.layout != nil })
             || !transitionWindows.isEmpty
+            || (includeOverlayLayers && project.exportSettings.burnInCaptions && !project.captions.isEmpty)
 
         let videoComposition: AVMutableVideoComposition?
         if needsVideoComposition, !videoCompTracks.isEmpty {
@@ -186,6 +228,26 @@ enum CompositionBuilder {
             }
         } else {
             videoComposition = nil
+        }
+
+        // Click sounds on cursor clicks.
+        if project.cursorEffect.enabled, project.cursorEffect.playClickSound, !cursorEvents.isEmpty {
+            let clickURL = ClickSoundSynthesizer.ensureClickFile()
+            let clickAsset = AVURLAsset(url: clickURL)
+            if let clickTrack = clickAsset.tracks(withMediaType: .audio).first,
+               let compTrack = composition.addMutableTrack(
+                withMediaType: .audio,
+                preferredTrackID: kCMPersistentTrackID_Invalid
+               ) {
+                let clickDur = clickAsset.duration
+                for event in cursorEvents where event.kind == .click {
+                    let at = CMTime(seconds: max(0, event.time), preferredTimescale: 60_000)
+                    try? compTrack.insertTimeRange(CMTimeRange(start: .zero, duration: clickDur), of: clickTrack, at: at)
+                }
+                let params = AVMutableAudioMixInputParameters(track: compTrack)
+                params.setVolume(0.7, at: .zero)
+                mixParams.append(params)
+            }
         }
 
         var audioMix: AVAudioMix?
@@ -305,6 +367,9 @@ enum CompositionBuilder {
             let overlay = CALayer()
             overlay.frame = parent.bounds
             addCalloutLayers(project.callouts, to: overlay, renderSize: renderSize, duration: totalSeconds)
+            if project.exportSettings.burnInCaptions {
+                addCaptionLayers(project.captions, to: overlay, renderSize: renderSize, duration: totalSeconds)
+            }
             if project.cursorEffect.enabled {
                 addCursorLayers(
                     events: cursorEvents,
@@ -390,6 +455,10 @@ enum CompositionBuilder {
             }
             cursor = endCM
 
+            let chromaClip = project.tracks
+                .flatMap(\.clips)
+                .first(where: \.chromaKeyEnabled)
+
             let effect: TransitionCompositorEffect
             if let window = transitionWindows.first(where: { mid >= $0.start && mid < $0.end }) {
                 switch window.kind {
@@ -397,6 +466,12 @@ enum CompositionBuilder {
                     effect = .crossDissolve(from: window.outgoingTrackID, to: window.incomingTrackID)
                 case .fadeToBlack:
                     effect = .fadeToBlack(from: window.outgoingTrackID, to: window.incomingTrackID)
+                case .fadeFromBlack:
+                    effect = .fadeFromBlack(from: window.outgoingTrackID, to: window.incomingTrackID)
+                case .wipe:
+                    effect = .wipe(from: window.outgoingTrackID, to: window.incomingTrackID)
+                case .push:
+                    effect = .push(from: window.outgoingTrackID, to: window.incomingTrackID)
                 }
             } else {
                 effect = .passthrough(trackID: baseTrackID)
@@ -407,18 +482,25 @@ enum CompositionBuilder {
                     timeRange: timeRange,
                     effect: effect,
                     renderSize: canvasSize,
-                    enablePostProcessing: useOverlays
+                    enablePostProcessing: useOverlays,
+                    chromaKeyEnabled: chromaClip != nil,
+                    chromaKeyHex: chromaClip?.chromaKeyHex ?? "#00FF00",
+                    chromaTolerance: chromaClip?.chromaTolerance ?? 0.28
                 )
             )
         }
 
         if instructions.isEmpty, baseTrackID != kCMPersistentTrackID_Invalid {
+            let chromaClip = project.tracks.flatMap(\.clips).first(where: \.chromaKeyEnabled)
             instructions = [
                 TransitionCompositionInstruction(
                     timeRange: CMTimeRange(start: .zero, duration: totalCM),
                     effect: .passthrough(trackID: baseTrackID),
                     renderSize: canvasSize,
-                    enablePostProcessing: useOverlays
+                    enablePostProcessing: useOverlays,
+                    chromaKeyEnabled: chromaClip != nil,
+                    chromaKeyHex: chromaClip?.chromaKeyHex ?? "#00FF00",
+                    chromaTolerance: chromaClip?.chromaTolerance ?? 0.28
                 )
             ]
         }
@@ -433,6 +515,9 @@ enum CompositionBuilder {
             let overlay = CALayer()
             overlay.frame = parent.bounds
             addCalloutLayers(project.callouts, to: overlay, renderSize: canvasSize, duration: totalSeconds)
+            if project.exportSettings.burnInCaptions {
+                addCaptionLayers(project.captions, to: overlay, renderSize: canvasSize, duration: totalSeconds)
+            }
             if project.cursorEffect.enabled {
                 addCursorLayers(
                     events: cursorEvents,
@@ -461,6 +546,7 @@ enum CompositionBuilder {
         cursorEvents: [CursorEvent]
     ) -> Bool {
         if !project.callouts.isEmpty { return true }
+        if project.exportSettings.burnInCaptions, !project.captions.isEmpty { return true }
         return project.cursorEffect.enabled && !cursorEvents.isEmpty
     }
 
@@ -475,17 +561,53 @@ enum CompositionBuilder {
         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: item.track)
         let preferred = item.sourceSize.width > 1 ? item.sourceTransform : .identity
         let natural = item.sourceSize.width > 1 ? item.sourceSize : renderSize
-        let mapped = CGRect(origin: .zero, size: natural).applying(preferred)
-        var transform = preferred.concatenating(
-            CGAffineTransform(translationX: -mapped.minX, y: -mapped.minY)
-        )
-        if applyZoom {
+        var transform: CGAffineTransform
+        if let layout = item.layout, layout.width > 0.01, layout.height > 0.01 {
+            transform = pipTransform(
+                preferred: preferred,
+                naturalSize: natural,
+                renderSize: renderSize,
+                layout: layout
+            )
+        } else {
+            let mapped = CGRect(origin: .zero, size: natural).applying(preferred)
+            transform = preferred.concatenating(
+                CGAffineTransform(translationX: -mapped.minX, y: -mapped.minY)
+            )
+        }
+        if applyZoom, item.layout == nil {
             transform = transform.concatenating(zoomTransform)
         }
         let atTime = CMTime(seconds: time, preferredTimescale: 600)
         layer.setTransform(transform, at: atTime)
         layer.setOpacity(opacity, at: atTime)
         return layer
+    }
+
+    /// Scales media into a normalized rect (top-left UI coords → bottom-left video coords).
+    private static func pipTransform(
+        preferred: CGAffineTransform,
+        naturalSize: CGSize,
+        renderSize: CGSize,
+        layout: CGRect
+    ) -> CGAffineTransform {
+        let mapped = CGRect(origin: .zero, size: naturalSize).applying(preferred)
+        let upright = CGSize(width: abs(mapped.width), height: abs(mapped.height))
+        guard upright.width > 1, upright.height > 1 else { return preferred }
+
+        let targetW = layout.width * renderSize.width
+        let targetH = layout.height * renderSize.height
+        let scale = min(targetW / upright.width, targetH / upright.height)
+        // UI y is top-origin; AVFoundation layer y is bottom-origin.
+        let uiX = layout.origin.x * renderSize.width
+        let uiY = layout.origin.y * renderSize.height
+        let dx = uiX + (targetW - upright.width * scale) * 0.5
+        let dy = renderSize.height - uiY - targetH + (targetH - upright.height * scale) * 0.5
+
+        return preferred
+            .concatenating(CGAffineTransform(translationX: -mapped.minX, y: -mapped.minY))
+            .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+            .concatenating(CGAffineTransform(translationX: dx, y: dy))
     }
 
     private static func itemHasMedia(_ item: VideoCompTrack, from start: TimeInterval, to end: TimeInterval) -> Bool {
@@ -725,6 +847,20 @@ enum CompositionBuilder {
         var sourceTransform: CGAffineTransform
         /// Timeline ranges where this composition track has real video (not empty gaps).
         var mediaRanges: [MediaRange] = []
+        /// Optional PIP / overlay layout in normalized top-left coordinates.
+        var layout: CGRect? = nil
+    }
+
+    private static func layoutRect(from clip: TimelineClip) -> CGRect? {
+        guard clip.hasCustomLayout,
+              let w = clip.canvasWidth, let h = clip.canvasHeight
+        else { return nil }
+        return CGRect(
+            x: min(max(clip.canvasX ?? 0, 0), 1),
+            y: min(max(clip.canvasY ?? 0, 0), 1),
+            width: min(max(w, 0.05), 1),
+            height: min(max(h, 0.05), 1)
+        )
     }
 
     private static func applyOpacity(_ item: VideoCompTrack, to layer: AVMutableVideoCompositionLayerInstruction) {
@@ -785,7 +921,9 @@ enum CompositionBuilder {
             var sourceSize = CGSize.zero
             var sourceTransform = CGAffineTransform.identity
             var mediaRanges: [MediaRange] = []
+            var layout: CGRect?
             for clip in clips {
+                if layout == nil { layout = layoutRect(from: clip) }
                 if let info = appendVideoClip(
                     clip,
                     sourceIn: clip.sourceIn,
@@ -809,7 +947,8 @@ enum CompositionBuilder {
                     opacityRamps: [],
                     sourceSize: sourceSize,
                     sourceTransform: sourceSize.width > 1 ? sourceTransform : .identity,
-                    mediaRanges: mediaRanges
+                    mediaRanges: mediaRanges,
+                    layout: layout
                 )
             ]
         }
@@ -904,6 +1043,7 @@ enum CompositionBuilder {
             rangesB = rangesA
         }
 
+        let layout = clips.compactMap(layoutRect(from:)).first
         return [
             VideoCompTrack(
                 track: trackA,
@@ -912,7 +1052,8 @@ enum CompositionBuilder {
                 opacityRamps: [],
                 sourceSize: sizeA,
                 sourceTransform: sizeA.width > 1 ? transformA : .identity,
-                mediaRanges: rangesA
+                mediaRanges: rangesA,
+                layout: layout
             ),
             VideoCompTrack(
                 track: trackB,
@@ -921,7 +1062,8 @@ enum CompositionBuilder {
                 opacityRamps: [],
                 sourceSize: sizeA,
                 sourceTransform: sizeA.width > 1 ? transformA : .identity,
-                mediaRanges: rangesB
+                mediaRanges: rangesB,
+                layout: layout
             )
         ]
     }
@@ -1035,24 +1177,137 @@ enum CompositionBuilder {
         return info
     }
 
+    private static func voiceOccupiedRanges(project: EditorProject) -> [(start: TimeInterval, end: TimeInterval)] {
+        // Treat non-music audio lanes (or attached mic stream index 1 in joined mode) as voice.
+        if project.audioSeparated {
+            return project.audioTracks
+                .filter { !$0.isMusicTrack && !$0.isMuted }
+                .flatMap(\.clips)
+                .map { ($0.timelineStart, $0.timelineEnd) }
+        }
+        // Joined: any video clip implies voice potential when mic stream exists.
+        guard project.mediaAudioStreamCount > 1,
+              !(project.attachedAudioMuted.indices.contains(1) && project.attachedAudioMuted[1])
+        else { return [] }
+        return project.videoTracks.flatMap(\.clips).map { ($0.timelineStart, $0.timelineEnd) }
+    }
+
+    private static func applyDuckedVolumes(
+        _ clips: [TimelineClip],
+        trackGain: Float,
+        duckAmount: Float,
+        voiceRanges: [(start: TimeInterval, end: TimeInterval)],
+        ducking: MusicDuckingSettings,
+        to params: AVMutableAudioMixInputParameters
+    ) {
+        applyClipVolumes(clips, trackGain: trackGain, to: params)
+        let full = trackGain
+        let ducked = trackGain * duckAmount
+        for range in voiceRanges {
+            let attackStart = CMTime(seconds: max(0, range.start - ducking.attack), preferredTimescale: 60_000)
+            let attackEnd = CMTime(seconds: range.start, preferredTimescale: 60_000)
+            let releaseStart = CMTime(seconds: range.end, preferredTimescale: 60_000)
+            let releaseEnd = CMTime(seconds: range.end + ducking.release, preferredTimescale: 60_000)
+            if attackEnd > attackStart {
+                params.setVolumeRamp(
+                    fromStartVolume: full,
+                    toEndVolume: ducked,
+                    timeRange: CMTimeRange(start: attackStart, end: attackEnd)
+                )
+            }
+            params.setVolume(ducked, at: attackEnd)
+            if releaseEnd > releaseStart {
+                params.setVolumeRamp(
+                    fromStartVolume: ducked,
+                    toEndVolume: full,
+                    timeRange: CMTimeRange(start: releaseStart, end: releaseEnd)
+                )
+            }
+        }
+    }
+
     /// Applies trackGain × clip.volume for each clip; silences gaps between clips.
     private static func applyClipVolumes(
         _ clips: [TimelineClip],
         trackGain: Float,
-        to params: AVMutableAudioMixInputParameters
+        to params: AVMutableAudioMixInputParameters,
+        duckFactor: Float = 1
     ) {
         let sorted = clips.sorted { $0.timelineStart < $1.timelineStart }
         params.setVolume(0, at: .zero)
         guard trackGain > 0.0001 else { return }
 
         for clip in sorted {
-            let start = CMTime(seconds: max(clip.timelineStart, 0), preferredTimescale: 60_000)
-            let end = CMTime(seconds: max(clip.timelineEnd, 0), preferredTimescale: 60_000)
-            let gain = trackGain * clip.effectiveVolume
-            params.setVolume(gain, at: start)
-            if end > start {
+            let startSec = max(clip.timelineStart, 0)
+            let endSec = max(clip.timelineEnd, 0)
+            let start = CMTime(seconds: startSec, preferredTimescale: 60_000)
+            let end = CMTime(seconds: endSec, preferredTimescale: 60_000)
+            let gain = trackGain * clip.effectiveVolume * duckFactor
+            let fadeIn = min(max(clip.fadeIn, 0), max(clip.duration * 0.45, 0))
+            let fadeOut = min(max(clip.fadeOut, 0), max(clip.duration * 0.45, 0))
+            if fadeIn > 0.001 {
+                params.setVolume(0, at: start)
+                let fadeEnd = CMTime(seconds: startSec + fadeIn, preferredTimescale: 60_000)
+                params.setVolumeRamp(fromStartVolume: 0, toEndVolume: gain, timeRange: CMTimeRange(start: start, end: fadeEnd))
+            } else {
+                params.setVolume(gain, at: start)
+            }
+            if fadeOut > 0.001, end > start {
+                let fadeStart = CMTime(seconds: max(endSec - fadeOut, startSec), preferredTimescale: 60_000)
+                params.setVolumeRamp(fromStartVolume: gain, toEndVolume: 0, timeRange: CMTimeRange(start: fadeStart, end: end))
+            } else if end > start {
                 params.setVolume(0, at: end)
             }
+        }
+    }
+
+    /// Simple mic processing: normalize boost (~1.35–1.4) and light noise reduction gain cut.
+    private static func micProcessingGain(isMicrophone: Bool, settings: AudioProcessingSettings) -> Float {
+        guard isMicrophone else { return 1 }
+        var gain: Float = 1
+        if settings.normalizeMicrophone {
+            gain *= 1.35
+        }
+        if settings.reduceNoise {
+            gain *= 0.95
+        }
+        return min(gain, 1.4)
+    }
+
+    /// Volume ramps across clip transition windows (outgoing down, incoming up).
+    private static func applyTransitionAudioCrossfades(
+        clips: [TimelineClip],
+        transitions: [ClipTransition],
+        trackGain: Float,
+        to params: AVMutableAudioMixInputParameters
+    ) {
+        guard trackGain > 0.0001, !transitions.isEmpty, !clips.isEmpty else { return }
+        let byID = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
+        for transition in transitions {
+            guard let outgoing = byID[transition.outgoingClipID],
+                  let incoming = byID[transition.incomingClipID]
+            else { continue }
+            let maxD = min(min(outgoing.duration, incoming.duration) * 0.5, 2.0)
+            let overlap = min(max(transition.duration, 0.1), maxD)
+            guard overlap > 0.02 else { continue }
+            let startSec = max(incoming.timelineStart - overlap, outgoing.timelineStart)
+            let endSec = startSec + overlap
+            let start = CMTime(seconds: startSec, preferredTimescale: 60_000)
+            let end = CMTime(seconds: endSec, preferredTimescale: 60_000)
+            let outGain = trackGain * outgoing.effectiveVolume
+            let inGain = trackGain * incoming.effectiveVolume
+            // Approximate A/B crossfade on a single mix bus: dip then rise.
+            params.setVolumeRamp(
+                fromStartVolume: outGain,
+                toEndVolume: max(outGain, inGain) * 0.55,
+                timeRange: CMTimeRange(start: start, duration: CMTime(seconds: overlap * 0.5, preferredTimescale: 60_000))
+            )
+            let mid = CMTime(seconds: startSec + overlap * 0.5, preferredTimescale: 60_000)
+            params.setVolumeRamp(
+                fromStartVolume: max(outGain, inGain) * 0.55,
+                toEndVolume: inGain,
+                timeRange: CMTimeRange(start: mid, end: end)
+            )
         }
     }
 
@@ -1198,6 +1453,53 @@ enum CompositionBuilder {
         return CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: tx, ty: ty)
     }
 
+    private static func addCaptionLayers(
+        _ captions: [CaptionCue],
+        to parent: CALayer,
+        renderSize: CGSize,
+        duration: TimeInterval
+    ) {
+        let sorted = captions.sorted { $0.start < $1.start }
+        guard !sorted.isEmpty else { return }
+        let boxWidth = renderSize.width * 0.84
+        let boxHeight = max(renderSize.height * 0.12, 36)
+        let boxX = (renderSize.width - boxWidth) * 0.5
+        let boxY = renderSize.height * 0.06
+
+        for cue in sorted {
+            let end = min(max(cue.end, cue.start + 0.05), max(duration, cue.start + 0.05))
+            let textLayer = CATextLayer()
+            textLayer.contentsScale = 2
+            textLayer.alignmentMode = .center
+            textLayer.foregroundColor = NSColor.white.cgColor
+            textLayer.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+            textLayer.cornerRadius = 8
+            textLayer.font = overlayFont(for: .system, size: max(renderSize.height * 0.035, 18)) as CTFont
+            textLayer.fontSize = max(renderSize.height * 0.035, 18)
+            textLayer.string = cue.text
+            textLayer.frame = CGRect(x: boxX, y: boxY, width: boxWidth, height: boxHeight)
+            textLayer.opacity = 0
+
+            let fadeIn = CABasicAnimation(keyPath: "opacity")
+            fadeIn.fromValue = 0
+            fadeIn.toValue = 1
+            fadeIn.beginTime = AVCoreAnimationBeginTimeAtZero + cue.start
+            fadeIn.duration = 0.12
+            fadeIn.fillMode = .forwards
+            fadeIn.isRemovedOnCompletion = false
+            let fadeOut = CABasicAnimation(keyPath: "opacity")
+            fadeOut.fromValue = 1
+            fadeOut.toValue = 0
+            fadeOut.beginTime = AVCoreAnimationBeginTimeAtZero + max(end - 0.12, cue.start)
+            fadeOut.duration = 0.12
+            fadeOut.fillMode = .forwards
+            fadeOut.isRemovedOnCompletion = false
+            textLayer.add(fadeIn, forKey: "in")
+            textLayer.add(fadeOut, forKey: "out")
+            parent.addSublayer(textLayer)
+        }
+    }
+
     private static func addCalloutLayers(_ callouts: [Callout], to parent: CALayer, renderSize: CGSize, duration: TimeInterval) {
         for callout in callouts {
             let w = max(callout.width * renderSize.width, 1)
@@ -1213,6 +1515,8 @@ enum CompositionBuilder {
             switch callout.kind {
             case .text:
                 layer = makePlainTextLayer(callout: callout, size: CGSize(width: w, height: h))
+            case .blur:
+                layer = makeBlurMaskLayer(size: CGSize(width: w, height: h), radius: callout.blurRadius)
             case .rectangle, .rounded, .circle, .arrow, .speechBubble:
                 layer = makeShapeAnnotationLayer(callout: callout, size: CGSize(width: w, height: h))
             }
@@ -1409,33 +1713,49 @@ enum CompositionBuilder {
         parent.addSublayer(highlight)
 
         guard settings.showClickRipple else { return }
+        let rippleDuration = max(settings.rippleDuration, 0.2)
+        let rippleScale = max(settings.rippleScale, 2)
         for event in events where event.kind == .click {
             let ripple = CALayer()
-            ripple.bounds = CGRect(x: 0, y: 0, width: 10, height: 10)
-            ripple.cornerRadius = 5
+            ripple.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
+            ripple.cornerRadius = 6
             ripple.borderWidth = 3
             ripple.borderColor = EditorColor.cgColor(hex: settings.rippleColorHex)
-            ripple.backgroundColor = EditorColor.cgColor(hex: settings.rippleColorHex, alpha: 0.2)
+            ripple.backgroundColor = EditorColor.cgColor(hex: settings.rippleColorHex, alpha: 0.25)
             ripple.position = CGPoint(x: event.x * renderSize.width, y: event.y * renderSize.height)
             ripple.opacity = 0
             let show = CABasicAnimation(keyPath: "opacity")
-            show.fromValue = 0.9
+            show.fromValue = 0.95
             show.toValue = 0
             show.beginTime = AVCoreAnimationBeginTimeAtZero + event.time
-            show.duration = 0.45
+            show.duration = rippleDuration
             show.fillMode = .forwards
             show.isRemovedOnCompletion = false
             let grow = CABasicAnimation(keyPath: "transform.scale")
-            grow.fromValue = 0.5
-            grow.toValue = 4
+            grow.fromValue = 0.4
+            grow.toValue = rippleScale
             grow.beginTime = AVCoreAnimationBeginTimeAtZero + event.time
-            grow.duration = 0.45
+            grow.duration = rippleDuration
             grow.fillMode = .forwards
             grow.isRemovedOnCompletion = false
             ripple.add(show, forKey: "opacity")
             ripple.add(grow, forKey: "scale")
             parent.addSublayer(ripple)
         }
+    }
+
+    private static func makeBlurMaskLayer(size: CGSize, radius: Double) -> CALayer {
+        let layer = CALayer()
+        layer.bounds = CGRect(origin: .zero, size: size)
+        layer.backgroundColor = CGColor(gray: 1, alpha: 0.18)
+        layer.cornerRadius = 8
+        // Approximate privacy blur with frosted plate + noise-ish border for export CA path.
+        layer.borderWidth = 1
+        layer.borderColor = CGColor(gray: 1, alpha: 0.25)
+        layer.shadowOpacity = Float(min(radius / 40, 0.6))
+        layer.shadowRadius = CGFloat(radius)
+        layer.shadowColor = CGColor(gray: 0, alpha: 1)
+        return layer
     }
 
     private static func overlayFont(for style: OverlayTextFont, size: CGFloat) -> CTFont {

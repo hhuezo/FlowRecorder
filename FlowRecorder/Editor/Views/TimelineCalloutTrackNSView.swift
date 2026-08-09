@@ -4,11 +4,13 @@ import SwiftUI
 enum TimelineOverlayLane: Equatable {
     case text
     case strokes
+    case blur
 
     func includes(_ kind: CalloutKind) -> Bool {
         switch self {
         case .text: kind == .text
         case .strokes: kind.isStrokeStyle
+        case .blur: kind == .blur
         }
     }
 }
@@ -41,11 +43,14 @@ struct TimelineCalloutsRepresentable: NSViewRepresentable {
             editor.seek(to: start)
             editor.pause()
             if let callout = editor.project.callouts.first(where: { $0.id == id }) {
-                if callout.kind.isStrokeStyle {
+                switch callout.kind {
+                case .text:
+                    editor.selectedTool = .text
+                case .blur:
+                    editor.selectedTool = .blur
+                case .rectangle, .rounded, .circle, .arrow, .speechBubble:
                     editor.selectedTool = .shapes
                     editor.pendingCalloutKind = callout.kind
-                } else if callout.kind == .text {
-                    editor.selectedTool = .text
                 }
             }
         }
@@ -163,6 +168,7 @@ final class TimelineCalloutsNSView: NSView {
                 case .circle: return "○"
                 case .arrow: return "→"
                 case .speechBubble: return "B"
+                case .blur: return "◌"
                 }
             }()
             mark.draw(

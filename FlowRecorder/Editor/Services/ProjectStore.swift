@@ -168,6 +168,89 @@ enum ProjectStore {
         }
     }
 
+    /// If `*-cam.mov` exists next to the screen recording, add it as a bottom-corner PIP overlay.
+    static func attachWebcamPIPIfPresent(
+        to project: inout EditorProject,
+        screenMediaURL: URL,
+        corner: WebcamCorner = .bottomRight
+    ) {
+        let camURL = screenMediaURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("\(screenMediaURL.deletingPathExtension().lastPathComponent)-cam.mov")
+        guard FileManager.default.fileExists(atPath: camURL.path) else { return }
+        if project.mediaLibrary.contains(where: { $0.path == camURL.path }) { return }
+        if project.tracks.contains(where: { track in
+            track.clips.contains(where: { $0.mediaPath == camURL.path })
+        }) { return }
+
+        let asset = AVURLAsset(url: camURL)
+        let duration = max(asset.duration.seconds, project.timelineDuration, 0.01)
+        let mediaAsset = MediaAsset(
+            id: UUID(),
+            path: camURL.path,
+            name: camURL.deletingPathExtension().lastPathComponent,
+            kind: .video,
+            duration: duration,
+            hasVideo: true,
+            hasAudio: false,
+            audioTrackCount: 0
+        )
+        project.mediaLibrary.append(mediaAsset)
+
+        // ~0.28 of canvas width, 16:9 box in normalized coords.
+        let pipWidth = 0.28
+        let canvasAspect = project.renderSize.height > 1
+            ? project.renderSize.width / project.renderSize.height
+            : 16.0 / 9.0
+        let height = min(max(pipWidth / canvasAspect * (9.0 / 16.0), 0.12), 0.45)
+        let margin = 0.03
+        let x: Double
+        let y: Double
+        switch corner {
+        case .bottomRight:
+            x = 1 - margin - pipWidth
+            y = 1 - margin - height
+        case .bottomLeft:
+            x = margin
+            y = 1 - margin - height
+        case .topRight:
+            x = 1 - margin - pipWidth
+            y = margin
+        case .topLeft:
+            x = margin
+            y = margin
+        }
+
+        let overlay = TimelineTrack(
+            id: UUID(),
+            kind: .video,
+            name: L10n.t("Webcam", es: "Webcam"),
+            volume: 1,
+            opacity: 1,
+            isMuted: false,
+            clips: [
+                TimelineClip(
+                    id: UUID(),
+                    mediaPath: camURL.path,
+                    sourceIn: 0,
+                    sourceOut: duration,
+                    timelineStart: 0,
+                    canvasX: x,
+                    canvasY: y,
+                    canvasWidth: pipWidth,
+                    canvasHeight: height
+                )
+            ]
+        )
+        // Insert above the main track so it composites on top.
+        if let mainIndex = project.tracks.firstIndex(where: { $0.kind == .video }) {
+            project.tracks.insert(overlay, at: mainIndex)
+        } else {
+            project.tracks.insert(overlay, at: 0)
+        }
+        project.modifiedAt = Date()
+    }
+
     static func loadCursorEvents(from url: URL?) -> [CursorEvent] {
         guard let url, FileManager.default.fileExists(atPath: url.path),
               let text = try? String(contentsOf: url, encoding: .utf8)

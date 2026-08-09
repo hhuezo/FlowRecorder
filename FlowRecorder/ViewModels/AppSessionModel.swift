@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreGraphics
 import Foundation
+import UniformTypeIdentifiers
 
 /// Orquesta el estudio: setup → countdown → grabación → guardado.
 @Observable
@@ -14,6 +15,7 @@ final class AppSessionModel {
     let permissions = PermissionManager()
     let preferences = PreferencesStore.shared
     private let recorder = ScreenRecorder()
+    private let cameraCapture = CameraCaptureService()
     private let hud = RecordingHUDController.shared
     private let countdownOverlay = CountdownOverlayController.shared
 
@@ -30,7 +32,6 @@ final class AppSessionModel {
 
     var microphones: [AudioInputDevice] = []
     var selectedMicrophoneID: String?
-    var includeCamera = false
 
     var includeMicrophone: Bool {
         get { preferences.includeMicrophone }
@@ -40,6 +41,17 @@ final class AppSessionModel {
     var includeSystemAudio: Bool {
         get { preferences.includeSystemAudio }
         set { preferences.includeSystemAudio = newValue }
+    }
+
+    var includeWebcam: Bool {
+        get { preferences.includeWebcam }
+        set { preferences.includeWebcam = newValue }
+    }
+
+    /// Alias used by capture UI.
+    var includeCamera: Bool {
+        get { includeWebcam }
+        set { includeWebcam = newValue }
     }
 
     var resolution: OutputResolution {
@@ -474,6 +486,7 @@ final class AppSessionModel {
             } else {
                 throw ScreenRecorderError.notRecording
             }
+            _ = cameraCapture.stop()
             resetRecordingClock()
             removeEscapeMonitor()
             hud.hide()
@@ -485,6 +498,7 @@ final class AppSessionModel {
             lastError = nil
         } catch {
             cursorTracker.stop()
+            _ = cameraCapture.stop()
             stopPermissionWatch()
             resetRecordingClock()
             removeEscapeMonitor()
@@ -549,16 +563,53 @@ final class AppSessionModel {
         isBusy = true
         defer { isBusy = false }
         do {
-            let created = try await ProjectStore.createProject(
+            var created = try await ProjectStore.createProject(
                 from: mediaURL,
                 outputFolder: preferences.outputFolderURL
             )
+            ProjectStore.attachWebcamPIPIfPresent(
+                to: &created.project,
+                screenMediaURL: mediaURL,
+                corner: preferences.webcamCorner
+            )
+            try? ProjectStore.save(created.project, to: created.url)
             editor?.close()
-            editor = EditorSessionModel(project: created.project, projectURL: created.url)
+            let session = EditorSessionModel(project: created.project, projectURL: created.url)
+            editor = session
             phase = .editing
             lastError = nil
+            if preferences.useProxiesWhenLong, created.project.timelineDuration > 600 {
+                Task { await session.generateProxiesForLibrary() }
+            }
         } catch {
             lastError = friendlyError(error, fallback: L10n.t("Could not open the editor.", es: "No se pudo abrir el editor."))
+        }
+    }
+
+    func openProjectPackage() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.zip]
+        panel.prompt = L10n.t("Open", es: "Abrir")
+        panel.message = L10n.t("Choose a FlowRecorder project package (.zip)", es: "Elige un paquete de proyecto FlowRecorder (.zip)")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let projectURL = try ProjectPackager.importPackage(zipURL: url, into: preferences.outputFolderURL)
+            let project = try ProjectStore.load(from: projectURL)
+            editor?.close()
+            let session = EditorSessionModel(project: project, projectURL: projectURL)
+            editor = session
+            phase = .editing
+            lastError = nil
+            if preferences.useProxiesWhenLong, project.timelineDuration > 600 {
+                Task { await session.generateProxiesForLibrary() }
+            }
+        } catch {
+            lastError = friendlyError(error, fallback: L10n.t("Could not open the package.", es: "No se pudo abrir el paquete."))
         }
     }
 
@@ -643,6 +694,21 @@ final class AppSessionModel {
                 includeMicrophone: includeMicrophone
             )
 
+            if includeWebcam {
+                let camURL = Self.webcamURL(for: url)
+                do {
+                    let camOK = permissions.hasCameraAccess
+                        ? true
+                        : await permissions.requestCameraAccess()
+                    if camOK {
+                        try cameraCapture.start(to: camURL, device: nil)
+                    }
+                } catch {
+                    // Screen capture continues even if webcam fails.
+                    lastError = friendlyError(error, fallback: L10n.t("Webcam could not start.", es: "No se pudo iniciar la webcam."))
+                }
+            }
+
             let cursorURL = ProjectStore.cursorLogURL(for: url)
             cursorTracker.start(outputURL: cursorURL, captureRect: recorder.activeCaptureRect)
 
@@ -651,11 +717,11 @@ final class AppSessionModel {
             isPaused = false
             phase = .recording
             hud.show(session: self)
-            lastError = nil
             isBusy = false
             startPermissionWatch()
         } catch {
             cursorTracker.stop()
+            _ = cameraCapture.stop()
             resetRecordingClock()
             stopPermissionWatch()
             hud.hide()
@@ -664,6 +730,11 @@ final class AppSessionModel {
             lastError = friendlyError(error, fallback: L10n.t("Could not start recording.", es: "No se pudo iniciar la grabación."))
             isBusy = false
         }
+    }
+
+    static func webcamURL(for screenURL: URL) -> URL {
+        let base = screenURL.deletingPathExtension().lastPathComponent
+        return screenURL.deletingLastPathComponent().appendingPathComponent("\(base)-cam.mov")
     }
 
     private func finishCancelledCountdown() async {
@@ -801,6 +872,7 @@ final class AppSessionModel {
         countdownTask?.cancel()
         countdownTask = nil
         cursorTracker.stop()
+        _ = cameraCapture.stop()
         if recorder.isActive {
             _ = try? await recorder.stop()
         }

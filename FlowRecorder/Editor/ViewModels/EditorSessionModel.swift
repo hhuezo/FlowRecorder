@@ -7,10 +7,14 @@ enum EditorTool: String, CaseIterable, Identifiable {
     case select
     case text
     case shapes
+    case blur
     case zoom
     case speed
     case volume
+    case titles
+    case markers
     case transitions
+    case captions
 
     var id: String { rawValue }
 
@@ -19,10 +23,14 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .select: L10n.t("Select", es: "Seleccionar")
         case .text: L10n.t("Text", es: "Texto")
         case .shapes: L10n.t("Shapes", es: "Formas")
+        case .blur: L10n.t("Blur", es: "Desenfoque")
         case .zoom: L10n.t("Zoom", es: "Zoom")
         case .speed: L10n.t("Speed", es: "Velocidad")
         case .volume: L10n.t("Volume", es: "Volumen")
+        case .titles: L10n.t("Titles", es: "Títulos")
+        case .markers: L10n.t("Markers", es: "Marcadores")
         case .transitions: L10n.t("Transitions", es: "Transiciones")
+        case .captions: L10n.t("Captions", es: "Subtítulos")
         }
     }
 
@@ -31,10 +39,14 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .select: "cursorarrow"
         case .text: "textformat"
         case .shapes: "square.dashed"
+        case .blur: "eye.trianglebadge.exclamationmark"
         case .zoom: "plus.magnifyingglass"
         case .speed: "gauge.with.dots.needle.33percent"
         case .volume: "speaker.wave.2"
+        case .titles: "text.below.photo"
+        case .markers: "bookmark"
         case .transitions: "sparkles"
+        case .captions: "captions.bubble"
         }
     }
 
@@ -43,7 +55,8 @@ enum EditorTool: String, CaseIterable, Identifiable {
     var calloutKind: CalloutKind? {
         switch self {
         case .text: .text
-        case .select, .shapes, .zoom, .speed, .volume, .transitions: nil
+        case .blur: .blur
+        case .select, .shapes, .zoom, .speed, .volume, .titles, .markers, .transitions, .captions: nil
         }
     }
 
@@ -52,10 +65,14 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .select: L10n.t("Selection options", es: "Opciones de selección")
         case .text: L10n.t("Text options", es: "Opciones de texto")
         case .shapes: L10n.t("Shape options", es: "Opciones de formas")
+        case .blur: L10n.t("Blur options", es: "Opciones de desenfoque")
         case .zoom: L10n.t("Zoom options", es: "Opciones de zoom")
         case .speed: L10n.t("Speed options", es: "Opciones de velocidad")
         case .volume: L10n.t("Volume options", es: "Opciones de volumen")
+        case .titles: L10n.t("Title options", es: "Opciones de títulos")
+        case .markers: L10n.t("Marker options", es: "Opciones de marcadores")
         case .transitions: L10n.t("Transition options", es: "Opciones de transición")
+        case .captions: L10n.t("Caption options", es: "Opciones de subtítulos")
         }
     }
 
@@ -206,6 +223,7 @@ final class EditorSessionModel {
     private func overlayTrackName(for kind: CalloutKind) -> String {
         switch kind {
         case .text: return L10n.t("Text", es: "Texto")
+        case .blur: return L10n.t("Blur", es: "Desenfoque")
         case .rectangle, .rounded, .circle, .arrow, .speechBubble:
             return L10n.t("Annotation", es: "Anotación")
         }
@@ -498,10 +516,19 @@ final class EditorSessionModel {
         commitChange(rebuild: false)
     }
 
+    private static let stillImageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "heic", "bmp"
+    ]
+
     private func inspectMedia(url: URL) async -> MediaAsset? {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+
+        let ext = url.pathExtension.lowercased()
+        if Self.stillImageExtensions.contains(ext) {
+            return await convertStillImageToMediaAsset(url)
+        }
 
         let asset = AVURLAsset(url: url)
         do {
@@ -509,7 +536,13 @@ final class EditorSessionModel {
             let audios = try await asset.loadTracks(withMediaType: .audio)
             let hasVideo = !videos.isEmpty
             let hasAudio = !audios.isEmpty
-            guard hasVideo || hasAudio else { return nil }
+            guard hasVideo || hasAudio else {
+                // Some GIFs / images may not expose tracks via AVFoundation.
+                if Self.stillImageExtensions.contains(ext) {
+                    return await convertStillImageToMediaAsset(url)
+                }
+                return nil
+            }
 
             // Prefer the video track duration so timeline inserts don't exceed available media.
             let duration: TimeInterval
@@ -534,6 +567,43 @@ final class EditorSessionModel {
                 audioTrackCount: audios.count
             )
         } catch {
+            if Self.stillImageExtensions.contains(ext) {
+                return await convertStillImageToMediaAsset(url)
+            }
+            return nil
+        }
+    }
+
+    /// Converts a still / GIF into a silent MOV in the project media folder (default 3s).
+    private func convertStillImageToMediaAsset(_ imageURL: URL) async -> MediaAsset? {
+        let folder = ProjectStore.mediaDirectory(forProjectAt: projectURL)
+        let size = project.renderSize.cgSize
+        let duration: TimeInterval = 3
+        do {
+            let movURL = try StillMediaFactory.movieURL(
+                fromImageURL: imageURL,
+                size: size.width > 1 ? size : CGSize(width: 1920, height: 1080),
+                duration: duration,
+                into: folder
+            )
+            // Drop the raw image copy when it lived in the project media folder.
+            if imageURL.deletingLastPathComponent().path == folder.path,
+               imageURL.pathExtension.lowercased() != "mov" {
+                try? FileManager.default.removeItem(at: imageURL)
+            }
+            let kind: MediaAssetKind = imageURL.pathExtension.lowercased() == "gif" ? .video : .image
+            return MediaAsset(
+                id: UUID(),
+                path: movURL.path,
+                name: imageURL.deletingPathExtension().lastPathComponent,
+                kind: kind,
+                duration: duration,
+                hasVideo: true,
+                hasAudio: false,
+                audioTrackCount: 0
+            )
+        } catch {
+            lastError = error.localizedDescription
             return nil
         }
     }
@@ -1003,7 +1073,7 @@ final class EditorSessionModel {
                 deleteSelectedZoom()
                 return
             }
-        case .text, .shapes:
+        case .text, .shapes, .blur:
             if selectedCalloutID != nil {
                 deleteSelectedCallout()
                 return
@@ -1013,7 +1083,9 @@ final class EditorSessionModel {
                 deleteSelectedTransition()
                 return
             }
-        case .select, .speed, .volume:
+        case .markers:
+            break
+        case .select, .speed, .volume, .titles, .captions:
             break
         }
         if selectedTransitionID != nil {
@@ -1649,6 +1721,8 @@ final class EditorSessionModel {
         switch kind {
         case .text:
             selectedTool = .text
+        case .blur:
+            selectedTool = .blur
         case .rectangle, .rounded, .circle, .arrow, .speechBubble:
             selectedTool = .shapes
             pendingCalloutKind = kind
@@ -1822,16 +1896,16 @@ final class EditorSessionModel {
         }
     }
 
-    // MARK: - Private helpers
+    // MARK: - Helpers (internal for EditorSessionModel+Tutorial)
 
-    private struct ClipLocation {
+    struct ClipLocation {
         var trackIndex: Int
         var clipIndex: Int
         var track: TimelineTrack
         var clip: TimelineClip
     }
 
-    private func findClip(id: TimelineClip.ID) -> ClipLocation? {
+    func findClip(id: TimelineClip.ID) -> ClipLocation? {
         // Snapshot avoids exclusivity conflicts with @Observable nested mutations.
         let tracks = project.tracks
         for (t, track) in tracks.enumerated() {
@@ -1852,7 +1926,7 @@ final class EditorSessionModel {
         return nil
     }
 
-    private func clipAtPlayhead() -> ClipLocation? {
+    func clipAtPlayhead() -> ClipLocation? {
         // Prefer selected track, then any video track.
         let candidates: [TimelineTrack]
         if let selectedTrackID, let track = project.tracks.first(where: { $0.id == selectedTrackID }) {
@@ -1934,7 +2008,7 @@ final class EditorSessionModel {
         }
     }
 
-    private func pushUndo() {
+    func pushUndo() {
         guard !isApplyingSnapshot else { return }
         undoStack.append(project)
         if undoStack.count > 50 { undoStack.removeFirst() }
@@ -1949,7 +2023,7 @@ final class EditorSessionModel {
         scheduleAutosave()
     }
 
-    private func commitChange(rebuild: Bool) {
+    func commitChange(rebuild: Bool) {
         project.modifiedAt = Date()
         if rebuild {
             let t = currentTime

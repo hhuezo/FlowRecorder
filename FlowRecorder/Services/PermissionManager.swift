@@ -19,14 +19,22 @@ final class PermissionManager {
         case denied
     }
 
+    enum CameraStatus: Equatable {
+        case undetermined
+        case granted
+        case denied
+    }
+
     private(set) var screenStatus: ScreenStatus = .notGranted
     private(set) var microphoneStatus: MicrophoneStatus = .undetermined
+    private(set) var cameraStatus: CameraStatus = .undetermined
     private(set) var lastScreenCheckDetail = ""
     private(set) var bundlePath = ""
     private(set) var isRunningUnderDebugger = false
 
     var hasScreenAccess: Bool { screenStatus == .granted }
     var hasMicrophoneAccess: Bool { microphoneStatus == .granted }
+    var hasCameraAccess: Bool { cameraStatus == .granted }
     var screenNeedsRelaunch: Bool { screenStatus == .grantedNeedsRelaunch }
 
     private var sawScreenDeniedThisLaunch: Bool
@@ -38,6 +46,7 @@ final class PermissionManager {
         sawScreenDeniedThisLaunch = !preflight
         applyPreflight(preflight)
         refreshMicrophonePermission()
+        refreshCameraPermission()
     }
 
     /// Solo lectura. No muestra diálogos.
@@ -46,11 +55,18 @@ final class PermissionManager {
         bundlePath = Bundle.main.bundlePath
         applyPreflight(CGPreflightScreenCaptureAccess())
         refreshMicrophonePermission()
+        refreshCameraPermission()
     }
 
     func requestMicrophoneAccess() async -> Bool {
         let granted = await AVCaptureDevice.requestAccess(for: .audio)
         microphoneStatus = granted ? .granted : .denied
+        return granted
+    }
+
+    func requestCameraAccess() async -> Bool {
+        let granted = await AVCaptureDevice.requestAccess(for: .video)
+        cameraStatus = granted ? .granted : .denied
         return granted
     }
 
@@ -137,6 +153,19 @@ final class PermissionManager {
             microphoneStatus = .undetermined
         @unknown default:
             microphoneStatus = .undetermined
+        }
+    }
+
+    private func refreshCameraPermission() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            cameraStatus = .granted
+        case .denied, .restricted:
+            cameraStatus = .denied
+        case .notDetermined:
+            cameraStatus = .undetermined
+        @unknown default:
+            cameraStatus = .undetermined
         }
     }
 

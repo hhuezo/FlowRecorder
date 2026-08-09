@@ -85,14 +85,22 @@ struct InspectorPanelView: View {
                 shapesToolOptions
             case .text:
                 textToolOptions
+            case .blur:
+                blurToolOptions
             case .zoom:
                 zoomToolOptions
             case .speed:
                 clipSpeedOptions
             case .volume:
                 volumeToolOptions
+            case .titles:
+                titlesToolOptions
+            case .markers:
+                markersToolOptions
             case .transitions:
                 transitionsToolOptions
+            case .captions:
+                captionsToolOptions
             }
         }
     }
@@ -404,6 +412,232 @@ struct InspectorPanelView: View {
         }
     }
 
+    // MARK: - Blur
+
+    @ViewBuilder
+    private var blurToolOptions: some View {
+        Text(L10n.t(
+            "Click the preview to place a privacy blur. Drag to resize.",
+            es: "Haz clic en el preview para colocar un desenfoque de privacidad. Arrastra para redimensionar."
+        ))
+        .font(.system(size: 11))
+        .foregroundStyle(AppTheme.onSurface.opacity(0.6))
+        .fixedSize(horizontal: false, vertical: true)
+
+        Button {
+            editor.addCallout(.blur)
+        } label: {
+            Label(L10n.t("Add blur at playhead", es: "Añadir desenfoque en el playhead"), systemImage: "plus")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(EditorChromeButtonStyle())
+
+        if let callout = editor.selectedCallout, callout.kind == .blur {
+            Divider().overlay(AppTheme.outline)
+            calloutTimingControls(callout)
+            labeledSlider(
+                title: L10n.t("Blur radius", es: "Radio de desenfoque"),
+                value: callout.blurRadius,
+                range: 4...40
+            ) { value in
+                editor.updateSelectedCallout { $0.blurRadius = value }
+            }
+            Button(L10n.t("Delete blur", es: "Eliminar desenfoque"), role: .destructive) {
+                editor.deleteSelectedCallout()
+            }
+        }
+    }
+
+    // MARK: - Titles
+
+    @ViewBuilder
+    private var titlesToolOptions: some View {
+        Text(L10n.t(
+            "Insert intro/outro cards or a lower-third title.",
+            es: "Inserta tarjetas de intro/outro o un título en tercios inferiores."
+        ))
+        .font(.system(size: 11))
+        .foregroundStyle(AppTheme.onSurface.opacity(0.6))
+        .fixedSize(horizontal: false, vertical: true)
+
+        ForEach(TitleCardKind.allCases) { kind in
+            Button {
+                let title: String
+                switch kind {
+                case .intro: title = L10n.t("Tutorial", es: "Tutorial")
+                case .outro: title = L10n.t("Thanks for watching", es: "Gracias por ver")
+                case .lowerThird: title = L10n.t("Title", es: "Título")
+                }
+                editor.insertTitleCard(kind: kind, title: title, subtitle: kind == .intro ? "FlowRecorder" : nil)
+            } label: {
+                Label(kind.label, systemImage: "text.below.photo")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(EditorChromeButtonStyle())
+        }
+
+        Divider().overlay(AppTheme.outline)
+
+        Text(L10n.t("Cursor clicks", es: "Clics del cursor").uppercased())
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(AppTheme.onSurface.opacity(0.4))
+
+        Toggle(L10n.t("Show click ripple", es: "Mostrar ripple al clic"), isOn: Binding(
+            get: { editor.project.cursorEffect.showClickRipple },
+            set: { value in editor.updateCursorEffect { $0.showClickRipple = value } }
+        ))
+        Toggle(L10n.t("Play click sound", es: "Sonido de clic"), isOn: Binding(
+            get: { editor.project.cursorEffect.playClickSound },
+            set: { value in editor.updateCursorEffect { $0.playClickSound = value } }
+        ))
+        labeledSlider(
+            title: L10n.t("Ripple scale", es: "Escala del ripple"),
+            value: editor.project.cursorEffect.rippleScale,
+            range: 2...12
+        ) { value in
+            editor.updateCursorEffect { $0.rippleScale = value }
+        }
+        labeledSlider(
+            title: L10n.t("Ripple duration", es: "Duración del ripple"),
+            value: editor.project.cursorEffect.rippleDuration,
+            range: 0.15...1.2
+        ) { value in
+            editor.updateCursorEffect { $0.rippleDuration = value }
+        }
+    }
+
+    // MARK: - Markers
+
+    @ViewBuilder
+    private var markersToolOptions: some View {
+        Button {
+            editor.addMarkerAtPlayhead()
+        } label: {
+            Label(L10n.t("Add marker at playhead", es: "Añadir marcador en el playhead"), systemImage: "bookmark")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(EditorChromeButtonStyle())
+
+        if !editor.project.markers.isEmpty {
+            Divider().overlay(AppTheme.outline)
+            ForEach(editor.project.markers) { marker in
+                HStack(spacing: 6) {
+                    Button {
+                        editor.seek(to: marker.time)
+                        editor.pause()
+                    } label: {
+                        Text(String(format: "%.1fs", marker.time))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(AppTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+
+                    TextField("", text: Binding(
+                        get: { marker.title },
+                        set: { text in editor.updateMarker(marker.id) { $0.title = text } }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+
+                    Button {
+                        editor.deleteMarker(marker.id)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10))
+                            .foregroundStyle(AppTheme.recordingRed.opacity(0.85))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Button {
+                let text = editor.youtubeChaptersText()
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            } label: {
+                Label(L10n.t("Copy YouTube chapters", es: "Copiar capítulos de YouTube"), systemImage: "doc.on.doc")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(EditorChromeButtonStyle())
+        }
+    }
+
+    // MARK: - Captions
+
+    @ViewBuilder
+    private var captionsToolOptions: some View {
+        Text(L10n.tf(
+            "%d captions",
+            es: "%d subtítulos",
+            editor.project.captions.count
+        ))
+        .font(.system(size: 11))
+        .foregroundStyle(AppTheme.onSurface.opacity(0.6))
+
+        Button {
+            Task { await editor.generateCaptions() }
+        } label: {
+            Label(L10n.t("Generate from mic audio", es: "Generar desde audio del mic"), systemImage: "waveform.badge.mic")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(EditorChromeButtonStyle())
+
+        Button {
+            editor.clearCaptions()
+        } label: {
+            Label(L10n.t("Clear captions", es: "Borrar subtítulos"), systemImage: "trash")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(EditorChromeButtonStyle())
+        .disabled(editor.project.captions.isEmpty)
+
+        Toggle(L10n.t("Burn-in on export", es: "Quemar en exportación"), isOn: Binding(
+            get: { editor.project.exportSettings.burnInCaptions },
+            set: { value in editor.updateExportSettings { $0.burnInCaptions = value } }
+        ))
+        Toggle(L10n.t("Write .srt file", es: "Escribir archivo .srt"), isOn: Binding(
+            get: { editor.project.exportSettings.writeSRT },
+            set: { value in editor.updateExportSettings { $0.writeSRT = value } }
+        ))
+
+        Divider().overlay(AppTheme.outline)
+
+        if let clip = editor.selectedClip {
+            Toggle(L10n.t("Chroma key (green screen)", es: "Chroma key (pantalla verde)"), isOn: Binding(
+                get: { clip.chromaKeyEnabled },
+                set: { value in editor.setSelectedClipChroma(enabled: value) }
+            ))
+            if clip.chromaKeyEnabled {
+                colorRow(title: L10n.t("Key color", es: "Color clave"), hex: clip.chromaKeyHex) { hex in
+                    editor.setSelectedClipChroma(enabled: true, hex: hex)
+                }
+                labeledSlider(
+                    title: L10n.t("Tolerance", es: "Tolerancia"),
+                    value: clip.chromaTolerance,
+                    range: 0.05...0.6
+                ) { value in
+                    editor.setSelectedClipChroma(enabled: true, tolerance: value)
+                }
+            }
+
+            Button {
+                editor.syncSelectedClipAudioToPrimary()
+            } label: {
+                Label(L10n.t("Sync clip to primary", es: "Sincronizar clip con principal"), systemImage: "arrow.left.and.right")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(EditorChromeButtonStyle())
+        }
+
+        Button {
+            Task { await editor.freezeFrameAtPlayhead() }
+        } label: {
+            Label(L10n.t("Freeze frame at playhead", es: "Congelar fotograma"), systemImage: "snowflake")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(EditorChromeButtonStyle())
+    }
+
     // MARK: - Zoom
 
     @ViewBuilder
@@ -502,21 +736,15 @@ struct InspectorPanelView: View {
         .foregroundStyle(AppTheme.onSurface.opacity(0.6))
         .fixedSize(horizontal: false, vertical: true)
 
-        Button {
-            editor.addTransitionAtPlayhead(kind: .crossDissolve)
-        } label: {
-            Label(TransitionKind.crossDissolve.label, systemImage: TransitionKind.crossDissolve.systemImage)
-                .frame(maxWidth: .infinity)
+        ForEach(TransitionKind.allCases) { kind in
+            Button {
+                editor.addTransitionAtPlayhead(kind: kind)
+            } label: {
+                Label(kind.label, systemImage: kind.systemImage)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(EditorChromeButtonStyle())
         }
-        .buttonStyle(EditorChromeButtonStyle())
-
-        Button {
-            editor.addTransitionAtPlayhead(kind: .fadeToBlack)
-        } label: {
-            Label(TransitionKind.fadeToBlack.label, systemImage: TransitionKind.fadeToBlack.systemImage)
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(EditorChromeButtonStyle())
 
         if !editor.project.transitions.isEmpty {
             Divider().overlay(AppTheme.outline)
@@ -613,6 +841,21 @@ struct InspectorPanelView: View {
                 editor.setSelectedClipVolume(value)
             }
 
+            labeledSlider(
+                title: L10n.t("Fade in", es: "Fundido de entrada"),
+                value: clip.fadeIn,
+                range: 0...2
+            ) { value in
+                editor.setSelectedClipFades(fadeIn: value, fadeOut: nil)
+            }
+            labeledSlider(
+                title: L10n.t("Fade out", es: "Fundido de salida"),
+                value: clip.fadeOut,
+                range: 0...2
+            ) { value in
+                editor.setSelectedClipFades(fadeIn: nil, fadeOut: value)
+            }
+
             let presets: [Double] = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5]
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
                 ForEach(presets, id: \.self) { preset in
@@ -673,6 +916,17 @@ struct InspectorPanelView: View {
                 }
                 .toggleStyle(.switch)
                 .tint(AppTheme.accent)
+
+                Toggle(isOn: Binding(
+                    get: { track.isMusicTrack },
+                    set: { editor.setTrackIsMusic(track.id, isMusic: $0) }
+                )) {
+                    Text(L10n.t("Music track (ducking)", es: "Pista de música (ducking)"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(AppTheme.onSurface.opacity(0.75))
+                }
+                .toggleStyle(.switch)
+                .tint(AppTheme.accent)
             } else {
                 Text(L10n.t(
                     "Select an audio track header to adjust its volume.",
@@ -726,6 +980,35 @@ struct InspectorPanelView: View {
             ))
             .font(.system(size: 11))
             .foregroundStyle(AppTheme.onSurface.opacity(0.6))
+        }
+
+        Divider().overlay(AppTheme.hairline).padding(.vertical, 4)
+
+        Text(L10n.t("Processing", es: "Procesado").uppercased())
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(AppTheme.onSurface.opacity(0.4))
+
+        Toggle(L10n.t("Normalize microphone", es: "Normalizar micrófono"), isOn: Binding(
+            get: { editor.project.audioProcessing.normalizeMicrophone },
+            set: { value in editor.updateAudioProcessing { $0.normalizeMicrophone = value } }
+        ))
+        Toggle(L10n.t("Reduce noise (basic)", es: "Reducir ruido (básico)"), isOn: Binding(
+            get: { editor.project.audioProcessing.reduceNoise },
+            set: { value in editor.updateAudioProcessing { $0.reduceNoise = value } }
+        ))
+
+        Toggle(L10n.t("Duck music under voice", es: "Bajar música con la voz"), isOn: Binding(
+            get: { editor.project.musicDucking.enabled },
+            set: { value in editor.updateMusicDucking { $0.enabled = value } }
+        ))
+        if editor.project.musicDucking.enabled {
+            labeledSlider(
+                title: L10n.t("Duck amount", es: "Cantidad de ducking"),
+                value: editor.project.musicDucking.amount,
+                range: 0.05...0.9
+            ) { value in
+                editor.updateMusicDucking { $0.amount = value }
+            }
         }
     }
 

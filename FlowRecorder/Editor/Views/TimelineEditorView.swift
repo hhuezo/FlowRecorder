@@ -134,6 +134,16 @@ struct TimelineEditorView: View {
                 timeRuler(width: width)
                     .frame(width: width, height: rulerHeight)
 
+                ForEach(editor.project.markers) { marker in
+                    let x = CGFloat(marker.time) * pixelsPerSecond
+                    Capsule()
+                        .fill(Color(cgColor: EditorColor.cgColor(hex: marker.colorHex)))
+                        .frame(width: 3, height: 14)
+                        .offset(x: x - 1.5, y: rulerHeight - 16)
+                        .allowsHitTesting(false)
+                        .help(marker.title)
+                }
+
                 // Circular playhead handle on the ruler.
                 Circle()
                     .fill(playheadColor)
@@ -531,6 +541,13 @@ struct TimelineEditorView: View {
             DragGesture(minimumDistance: 0).onChanged { value in
                 editor.pause()
                 editor.seek(to: Double(value.location.x / pixelsPerSecond))
+            }
+        )
+        .simultaneousGesture(
+            SpatialTapGesture(count: 2).onEnded { event in
+                editor.pause()
+                editor.seek(to: Double(event.location.x / pixelsPerSecond))
+                editor.addMarkerAtPlayhead()
             }
         )
     }

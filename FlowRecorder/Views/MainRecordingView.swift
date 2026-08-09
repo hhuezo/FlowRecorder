@@ -486,14 +486,10 @@ private struct RecentRecordingsCard: View {
             Task { await session.openEditor(for: item.url) }
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                ZStack {
-                    AppTheme.surfaceLowest
-                    Image(systemName: "video.fill")
-                        .font(.system(size: 28, weight: .regular))
-                        .foregroundStyle(AppTheme.onSurface.opacity(0.22))
-                }
-                .frame(maxWidth: .infinity)
-                .aspectRatio(16 / 9, contentMode: .fit)
+                ThumbnailView(url: item.url, maxPixelSize: 360)
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .clipped()
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.name)
@@ -724,6 +720,15 @@ private struct AudioInputsStage: View {
                         systemImage: "speaker.wave.2.fill",
                         isOn: $session.includeSystemAudio
                     )
+
+                    Divider().overlay(AppTheme.hairline)
+
+                    audioToggleRow(
+                        title: L10n.t("Webcam", es: "Webcam"),
+                        subtitle: L10n.t("Record camera as picture-in-picture", es: "Graba la cámara como imagen en imagen"),
+                        systemImage: "camera.fill",
+                        isOn: $session.includeWebcam
+                    )
                 }
                 .padding(14)
                 .background(
@@ -889,6 +894,28 @@ private struct PreferencesStage: View {
                         .tint(AppTheme.accent)
                 }
 
+                prefsCard(title: L10n.t("Webcam", es: "Webcam"), systemImage: "camera.fill") {
+                    Toggle(L10n.t("Include webcam (PIP)", es: "Incluir webcam (PIP)"), isOn: $session.includeWebcam)
+                        .toggleStyle(.switch)
+                        .tint(AppTheme.accent)
+                    if session.includeWebcam {
+                        Picker(L10n.t("Corner", es: "Esquina"), selection: Binding(
+                            get: { session.preferences.webcamCorner },
+                            set: { session.preferences.webcamCorner = $0 }
+                        )) {
+                            ForEach(WebcamCorner.allCases) { corner in
+                                Text(corner.label).tag(corner)
+                            }
+                        }
+                    }
+                    Toggle(L10n.t("Auto proxies for long projects", es: "Proxies automáticos en proyectos largos"), isOn: Binding(
+                        get: { session.preferences.useProxiesWhenLong },
+                        set: { session.preferences.useProxiesWhenLong = $0 }
+                    ))
+                    .toggleStyle(.switch)
+                    .tint(AppTheme.accent)
+                }
+
                 Text(L10n.t("Changes are saved automatically and used for the next recording.", es: "Los cambios se guardan solos y se usan en la próxima grabación."))
                     .font(.system(size: 11))
                     .foregroundStyle(AppTheme.onSurface.opacity(0.45))
@@ -951,6 +978,13 @@ private struct RecordingsStage: View {
                     Label(L10n.t("Folder", es: "Carpeta"), systemImage: "folder")
                 }
                 .buttonStyle(CompactGhostButtonStyle())
+
+                Button {
+                    session.openProjectPackage()
+                } label: {
+                    Label(L10n.t("Open package", es: "Abrir paquete"), systemImage: "shippingbox")
+                }
+                .buttonStyle(CompactGhostButtonStyle())
             }
 
             Text(session.preferences.outputFolderDisplayPath)
@@ -996,9 +1030,13 @@ private struct RecordingsStage: View {
 
     private func recordingRow(_ item: RecordingItem) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "video.fill")
-                .foregroundStyle(AppTheme.accent)
-                .frame(width: 28)
+            ThumbnailView(url: item.url, maxPixelSize: 160, placeholderSystemImage: "video.fill")
+                .frame(width: 72, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(AppTheme.outline, lineWidth: 1)
+                )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)

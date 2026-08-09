@@ -74,9 +74,10 @@ struct PermissionsModal: View {
                 icon: "camera.fill",
                 title: L10n.t("Camera", es: "Cámara"),
                 subtitle: L10n.t("Allow access to connected cameras", es: "Permitir acceso a las cámaras conectadas"),
-                isOn: session.includeCamera
+                isOn: session.permissions.hasCameraAccess || session.includeWebcam
             ) {
-                session.includeCamera.toggle()
+                session.includeWebcam = true
+                Task { _ = await session.permissions.requestCameraAccess() }
             }
 
             if session.permissions.screenNeedsRelaunch {

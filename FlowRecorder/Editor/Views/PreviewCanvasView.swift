@@ -333,7 +333,8 @@ struct PreviewCanvasView: View {
         switch editor.selectedTool {
         case .shapes: kind = editor.pendingCalloutKind
         case .text: kind = .text
-        case .select, .zoom, .speed, .volume, .transitions: kind = nil
+        case .blur: kind = .blur
+        case .select, .zoom, .speed, .volume, .titles, .markers, .transitions, .captions: kind = nil
         }
         guard let kind else { return }
 
@@ -524,6 +525,8 @@ private struct InteractiveCalloutView: View {
                 editor.pendingCalloutKind = callout.kind
             } else if callout.kind == .text {
                 editor.selectedTool = .text
+            } else if callout.kind == .blur {
+                editor.selectedTool = .blur
             }
         }
     }
@@ -545,6 +548,18 @@ private struct InteractiveCalloutView: View {
             )
             .frame(width: frameWidth, height: frameHeight)
             .clipped()
+        case .blur:
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+                )
+                .frame(width: frameWidth, height: frameHeight)
         case .rectangle, .rounded, .circle, .arrow, .speechBubble:
             shapeAnnotationContent
         }

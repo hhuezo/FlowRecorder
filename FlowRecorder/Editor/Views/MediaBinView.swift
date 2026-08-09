@@ -20,7 +20,7 @@ struct MediaBinView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(AppTheme.accent)
-                .help(L10n.t("Import video or audio", es: "Importar vídeo o audio"))
+                .help(L10n.t("Import video, audio, or images", es: "Importar vídeo, audio o imágenes"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -63,11 +63,19 @@ struct MediaBinView: View {
     private func mediaRow(_ asset: MediaAsset) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: asset.systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AppTheme.accent)
-                    .frame(width: 22, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(AppTheme.accentSoft))
+                Group {
+                    if asset.kind == .audio {
+                        Image(systemName: asset.systemImage)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AppTheme.accent)
+                            .frame(width: 40, height: 28)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(AppTheme.accentSoft))
+                    } else {
+                        ThumbnailView(url: asset.previewURL, maxPixelSize: 120, placeholderSystemImage: asset.systemImage)
+                            .frame(width: 40, height: 28)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(asset.name)
@@ -125,9 +133,16 @@ struct MediaBinView: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie, .audio, .mp3, .wav, .aiff]
+        panel.allowedContentTypes = [
+            .movie, .mpeg4Movie, .quickTimeMovie,
+            .audio, .mp3, .wav, .aiff,
+            .image, .png, .jpeg, .gif, .webP, .tiff
+        ]
         panel.prompt = L10n.t("Import", es: "Importar")
-        panel.message = L10n.t("Choose video or audio files", es: "Elige archivos de vídeo o audio")
+        panel.message = L10n.t(
+            "Choose video, audio, or image files",
+            es: "Elige archivos de vídeo, audio o imagen"
+        )
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
         Task { @MainActor in

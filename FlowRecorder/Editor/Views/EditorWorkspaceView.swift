@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct EditorWorkspaceView: View {
@@ -163,6 +164,26 @@ struct EditorWorkspaceView: View {
         }
     }
 
+    private func prepareYouTubeUpload() {
+        let title = promptYouTubeTitle() ?? editor.project.name
+        _ = editor.prepareYouTubeFolder(title: title, description: "")
+    }
+
+    private func promptYouTubeTitle() -> String? {
+        let alert = NSAlert()
+        alert.messageText = L10n.t("YouTube title", es: "Título de YouTube")
+        alert.informativeText = L10n.t("Export a video first if you have not already.", es: "Exporta un vídeo primero si aún no lo has hecho.")
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: L10n.t("Continue", es: "Continuar"))
+        alert.addButton(withTitle: L10n.t("Cancel", es: "Cancelar"))
+        let field = NSTextField(string: editor.project.name)
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        alert.accessoryView = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? editor.project.name : value
+    }
+
     private var editorHeader: some View {
         HStack(spacing: 12) {
             Button {
@@ -211,6 +232,41 @@ struct EditorWorkspaceView: View {
             }
             .buttonStyle(EditorChromeButtonStyle())
             .keyboardShortcut("s", modifiers: .command)
+            .disabled(editor.isExporting)
+
+            Menu {
+                Button {
+                    if let url = editor.exportProjectPackage() {
+                        RecordingsLibrary.reveal(url)
+                    }
+                } label: {
+                    Label(L10n.t("Export package", es: "Exportar paquete"), systemImage: "shippingbox")
+                }
+
+                Button {
+                    Task { await editor.generateProxiesForLibrary() }
+                } label: {
+                    Label(L10n.t("Generate proxies", es: "Generar proxies"), systemImage: "film.stack")
+                }
+
+                Button {
+                    prepareYouTubeUpload()
+                } label: {
+                    Label(L10n.t("Prepare YouTube upload", es: "Preparar subida a YouTube"), systemImage: "play.rectangle.on.rectangle")
+                }
+
+                Divider()
+
+                Button {
+                    session.openProjectPackage()
+                } label: {
+                    Label(L10n.t("Open package…", es: "Abrir paquete…"), systemImage: "archivebox")
+                }
+            } label: {
+                Label(L10n.t("Share / Project", es: "Compartir / Proyecto"), systemImage: "square.and.arrow.up.on.square")
+            }
+            .menuStyle(.borderlessButton)
+            .buttonStyle(EditorChromeButtonStyle())
             .disabled(editor.isExporting)
 
             Menu {

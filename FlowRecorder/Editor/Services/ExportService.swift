@@ -61,7 +61,7 @@ enum ExportService {
         var lastError: String?
         for preset in presets {
             do {
-                return try await exportSession(
+                let exported = try await exportSession(
                     asset: built.composition,
                     videoComposition: built.videoComposition,
                     audioMix: built.audioMix,
@@ -71,6 +71,10 @@ enum ExportService {
                     outputURL: outputURL,
                     progress: progress
                 )
+                if project.exportSettings.writeSRT, !project.captions.isEmpty {
+                    try writeSRT(project.captions, nextTo: exported)
+                }
+                return exported
             } catch let error as ExportServiceError {
                 if case .cancelled = error { throw error }
                 lastError = error.localizedDescription
@@ -82,6 +86,36 @@ enum ExportService {
         throw ExportServiceError.failed(
             lastError ?? L10n.t("Could not create export session.", es: "No se pudo crear la sesión de exportación.")
         )
+    }
+
+    /// Writes a sidecar `.srt` next to the exported video (same basename).
+    private static func writeSRT(_ captions: [CaptionCue], nextTo videoURL: URL) throws {
+        let srtURL = videoURL.deletingPathExtension().appendingPathExtension("srt")
+        let sorted = captions.sorted { $0.start < $1.start }
+        var lines: [String] = []
+        for (index, cue) in sorted.enumerated() {
+            let end = max(cue.end, cue.start + 0.05)
+            lines.append("\(index + 1)")
+            lines.append("\(srtTimestamp(cue.start)) --> \(srtTimestamp(end))")
+            lines.append(cue.text.replacingOccurrences(of: "\r\n", with: "\n"))
+            lines.append("")
+        }
+        let body = lines.joined(separator: "\n")
+        if FileManager.default.fileExists(atPath: srtURL.path) {
+            try FileManager.default.removeItem(at: srtURL)
+        }
+        try body.write(to: srtURL, atomically: true, encoding: .utf8)
+    }
+
+    private static func srtTimestamp(_ seconds: TimeInterval) -> String {
+        let totalMs = max(0, Int((seconds * 1000).rounded()))
+        let ms = totalMs % 1000
+        let totalSec = totalMs / 1000
+        let s = totalSec % 60
+        let totalMin = totalSec / 60
+        let m = totalMin % 60
+        let h = totalMin / 60
+        return String(format: "%02d:%02d:%02d,%03d", h, m, s, ms)
     }
 
     private static func preferredPresets(

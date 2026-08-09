@@ -27,6 +27,11 @@ struct EditorProject: Codable, Identifiable, Equatable, Sendable {
     var mediaLibrary: [MediaAsset]
     var cursorEffect: CursorEffectSettings
     var exportSettings: ExportSettings
+    var markers: [TimelineMarker]
+    var captions: [CaptionCue]
+    var audioProcessing: AudioProcessingSettings
+    /// When true, music-flagged audio clips duck under voice streams.
+    var musicDucking: MusicDuckingSettings
 
     var mediaURL: URL { URL(fileURLWithPath: mediaPath) }
     var cursorLogURL: URL? { cursorLogPath.map { URL(fileURLWithPath: $0) } }
@@ -109,7 +114,11 @@ struct EditorProject: Codable, Identifiable, Equatable, Sendable {
             transitions: [],
             mediaLibrary: [primaryAsset],
             cursorEffect: .default,
-            exportSettings: .default
+            exportSettings: .default,
+            markers: [],
+            captions: [],
+            audioProcessing: .default,
+            musicDucking: .default
         )
     }
 
@@ -118,6 +127,7 @@ struct EditorProject: Codable, Identifiable, Equatable, Sendable {
         case renderSize, frameRate, tracks, clips
         case audioSeparated, mediaAudioStreamCount, attachedAudioVolumes, attachedAudioMuted
         case zoomKeyframes, callouts, transitions, mediaLibrary, cursorEffect, exportSettings
+        case markers, captions, audioProcessing, musicDucking
         case systemAudioVolume, microphoneVolume
     }
 
@@ -140,7 +150,11 @@ struct EditorProject: Codable, Identifiable, Equatable, Sendable {
         transitions: [ClipTransition] = [],
         mediaLibrary: [MediaAsset] = [],
         cursorEffect: CursorEffectSettings,
-        exportSettings: ExportSettings
+        exportSettings: ExportSettings,
+        markers: [TimelineMarker] = [],
+        captions: [CaptionCue] = [],
+        audioProcessing: AudioProcessingSettings = .default,
+        musicDucking: MusicDuckingSettings = .default
     ) {
         self.id = id
         self.name = name
@@ -161,6 +175,10 @@ struct EditorProject: Codable, Identifiable, Equatable, Sendable {
         self.mediaLibrary = mediaLibrary
         self.cursorEffect = cursorEffect
         self.exportSettings = exportSettings
+        self.markers = markers
+        self.captions = captions
+        self.audioProcessing = audioProcessing
+        self.musicDucking = musicDucking
     }
 
     init(from decoder: Decoder) throws {
@@ -179,6 +197,10 @@ struct EditorProject: Codable, Identifiable, Equatable, Sendable {
         mediaLibrary = try c.decodeIfPresent([MediaAsset].self, forKey: .mediaLibrary) ?? []
         cursorEffect = try c.decodeIfPresent(CursorEffectSettings.self, forKey: .cursorEffect) ?? .default
         exportSettings = try c.decodeIfPresent(ExportSettings.self, forKey: .exportSettings) ?? .default
+        markers = try c.decodeIfPresent([TimelineMarker].self, forKey: .markers) ?? []
+        captions = try c.decodeIfPresent([CaptionCue].self, forKey: .captions) ?? []
+        audioProcessing = try c.decodeIfPresent(AudioProcessingSettings.self, forKey: .audioProcessing) ?? .default
+        musicDucking = try c.decodeIfPresent(MusicDuckingSettings.self, forKey: .musicDucking) ?? .default
 
         let sysVol = try c.decodeIfPresent(Double.self, forKey: .systemAudioVolume) ?? 1
         let micVol = try c.decodeIfPresent(Double.self, forKey: .microphoneVolume) ?? 1
@@ -250,6 +272,10 @@ struct EditorProject: Codable, Identifiable, Equatable, Sendable {
         try c.encode(mediaLibrary, forKey: .mediaLibrary)
         try c.encode(cursorEffect, forKey: .cursorEffect)
         try c.encode(exportSettings, forKey: .exportSettings)
+        try c.encode(markers, forKey: .markers)
+        try c.encode(captions, forKey: .captions)
+        try c.encode(audioProcessing, forKey: .audioProcessing)
+        try c.encode(musicDucking, forKey: .musicDucking)
     }
 
     private static func seedMediaLibrary(
@@ -287,6 +313,13 @@ struct EditorProject: Codable, Identifiable, Equatable, Sendable {
 enum MediaAssetKind: String, Codable, Sendable {
     case video
     case audio
+    case image
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        let raw = try c.decode(String.self)
+        self = MediaAssetKind(rawValue: raw) ?? .video
+    }
 }
 
 struct MediaAsset: Codable, Identifiable, Equatable, Sendable {
@@ -298,14 +331,58 @@ struct MediaAsset: Codable, Identifiable, Equatable, Sendable {
     var hasVideo: Bool
     var hasAudio: Bool
     var audioTrackCount: Int
+    /// Optional low-res proxy used for preview only.
+    var proxyPath: String?
 
     var url: URL { URL(fileURLWithPath: path) }
+    var proxyURL: URL? { proxyPath.map { URL(fileURLWithPath: $0) } }
+    var previewURL: URL { proxyURL ?? url }
 
     var systemImage: String {
         switch kind {
         case .video: "film"
         case .audio: "waveform"
+        case .image: "photo"
         }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, path, name, kind, duration, hasVideo, hasAudio, audioTrackCount, proxyPath
+    }
+
+    init(
+        id: UUID,
+        path: String,
+        name: String,
+        kind: MediaAssetKind,
+        duration: TimeInterval,
+        hasVideo: Bool,
+        hasAudio: Bool,
+        audioTrackCount: Int,
+        proxyPath: String? = nil
+    ) {
+        self.id = id
+        self.path = path
+        self.name = name
+        self.kind = kind
+        self.duration = duration
+        self.hasVideo = hasVideo
+        self.hasAudio = hasAudio
+        self.audioTrackCount = audioTrackCount
+        self.proxyPath = proxyPath
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        path = try c.decode(String.self, forKey: .path)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(MediaAssetKind.self, forKey: .kind)
+        duration = try c.decode(TimeInterval.self, forKey: .duration)
+        hasVideo = try c.decode(Bool.self, forKey: .hasVideo)
+        hasAudio = try c.decode(Bool.self, forKey: .hasAudio)
+        audioTrackCount = try c.decode(Int.self, forKey: .audioTrackCount)
+        proxyPath = try c.decodeIfPresent(String.self, forKey: .proxyPath)
     }
 }
 
@@ -332,6 +409,8 @@ struct TimelineTrack: Codable, Identifiable, Equatable, Sendable {
     var opacity: Double
     var isMuted: Bool
     var clips: [TimelineClip]
+    /// Treat clips on this audio lane as background music (eligible for ducking).
+    var isMusicTrack: Bool
 
     var effectiveVolume: Float {
         if isMuted { return 0 }
@@ -341,6 +420,42 @@ struct TimelineTrack: Codable, Identifiable, Equatable, Sendable {
     var effectiveOpacity: Float {
         if isMuted && kind == .video { return 0 }
         return Float(min(max(opacity, 0), 1))
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, name, volume, opacity, isMuted, clips, isMusicTrack
+    }
+
+    init(
+        id: UUID,
+        kind: TrackKind,
+        name: String,
+        volume: Double,
+        opacity: Double,
+        isMuted: Bool,
+        clips: [TimelineClip],
+        isMusicTrack: Bool = false
+    ) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.volume = volume
+        self.opacity = opacity
+        self.isMuted = isMuted
+        self.clips = clips
+        self.isMusicTrack = isMusicTrack
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        kind = try c.decode(TrackKind.self, forKey: .kind)
+        name = try c.decode(String.self, forKey: .name)
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1
+        isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+        clips = try c.decodeIfPresent([TimelineClip].self, forKey: .clips) ?? []
+        isMusicTrack = try c.decodeIfPresent(Bool.self, forKey: .isMusicTrack) ?? false
     }
 }
 
@@ -363,6 +478,20 @@ struct TimelineClip: Codable, Identifiable, Equatable, Sendable {
     var speed: Double
     /// Audio gain 0...1.5 (150%). Combined with track / stream volume in the mix.
     var volume: Double
+    var fadeIn: TimeInterval
+    var fadeOut: TimeInterval
+    var chromaKeyEnabled: Bool
+    var chromaKeyHex: String
+    var chromaTolerance: Double
+    /// Optional normalized canvas layout (top-left origin). Nil = fill render size.
+    var canvasX: Double?
+    var canvasY: Double?
+    var canvasWidth: Double?
+    var canvasHeight: Double?
+
+    var hasCustomLayout: Bool {
+        canvasWidth != nil && canvasHeight != nil && (canvasWidth ?? 0) > 0.01 && (canvasHeight ?? 0) > 0.01
+    }
 
     /// Media seconds between in/out (independent of speed).
     var sourceDuration: TimeInterval { max(0, sourceOut - sourceIn) }
@@ -377,6 +506,8 @@ struct TimelineClip: Codable, Identifiable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, mediaPath, sourceIn, sourceOut, timelineStart, mediaTrackIndex, linkedGroupID, speed, volume
+        case fadeIn, fadeOut, chromaKeyEnabled, chromaKeyHex, chromaTolerance
+        case canvasX, canvasY, canvasWidth, canvasHeight
     }
 
     init(
@@ -388,7 +519,16 @@ struct TimelineClip: Codable, Identifiable, Equatable, Sendable {
         mediaTrackIndex: Int = 0,
         linkedGroupID: UUID? = nil,
         speed: Double = 1,
-        volume: Double = 1
+        volume: Double = 1,
+        fadeIn: TimeInterval = 0,
+        fadeOut: TimeInterval = 0,
+        chromaKeyEnabled: Bool = false,
+        chromaKeyHex: String = "#00FF00",
+        chromaTolerance: Double = 0.28,
+        canvasX: Double? = nil,
+        canvasY: Double? = nil,
+        canvasWidth: Double? = nil,
+        canvasHeight: Double? = nil
     ) {
         self.id = id
         self.mediaPath = mediaPath
@@ -399,6 +539,15 @@ struct TimelineClip: Codable, Identifiable, Equatable, Sendable {
         self.linkedGroupID = linkedGroupID
         self.speed = min(max(speed, Self.minSpeed), Self.maxSpeed)
         self.volume = min(max(volume, Self.minVolume), Self.maxVolume)
+        self.fadeIn = max(0, fadeIn)
+        self.fadeOut = max(0, fadeOut)
+        self.chromaKeyEnabled = chromaKeyEnabled
+        self.chromaKeyHex = chromaKeyHex
+        self.chromaTolerance = min(max(chromaTolerance, 0.05), 0.8)
+        self.canvasX = canvasX
+        self.canvasY = canvasY
+        self.canvasWidth = canvasWidth
+        self.canvasHeight = canvasHeight
     }
 
     init(from decoder: Decoder) throws {
@@ -414,6 +563,15 @@ struct TimelineClip: Codable, Identifiable, Equatable, Sendable {
         speed = min(max(decodedSpeed, Self.minSpeed), Self.maxSpeed)
         let decodedVolume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1
         volume = min(max(decodedVolume, Self.minVolume), Self.maxVolume)
+        fadeIn = max(0, try c.decodeIfPresent(TimeInterval.self, forKey: .fadeIn) ?? 0)
+        fadeOut = max(0, try c.decodeIfPresent(TimeInterval.self, forKey: .fadeOut) ?? 0)
+        chromaKeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .chromaKeyEnabled) ?? false
+        chromaKeyHex = try c.decodeIfPresent(String.self, forKey: .chromaKeyHex) ?? "#00FF00"
+        chromaTolerance = try c.decodeIfPresent(Double.self, forKey: .chromaTolerance) ?? 0.28
+        canvasX = try c.decodeIfPresent(Double.self, forKey: .canvasX)
+        canvasY = try c.decodeIfPresent(Double.self, forKey: .canvasY)
+        canvasWidth = try c.decodeIfPresent(Double.self, forKey: .canvasWidth)
+        canvasHeight = try c.decodeIfPresent(Double.self, forKey: .canvasHeight)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -427,6 +585,15 @@ struct TimelineClip: Codable, Identifiable, Equatable, Sendable {
         try c.encodeIfPresent(linkedGroupID, forKey: .linkedGroupID)
         try c.encode(speed, forKey: .speed)
         try c.encode(volume, forKey: .volume)
+        try c.encode(fadeIn, forKey: .fadeIn)
+        try c.encode(fadeOut, forKey: .fadeOut)
+        try c.encode(chromaKeyEnabled, forKey: .chromaKeyEnabled)
+        try c.encode(chromaKeyHex, forKey: .chromaKeyHex)
+        try c.encode(chromaTolerance, forKey: .chromaTolerance)
+        try c.encodeIfPresent(canvasX, forKey: .canvasX)
+        try c.encodeIfPresent(canvasY, forKey: .canvasY)
+        try c.encodeIfPresent(canvasWidth, forKey: .canvasWidth)
+        try c.encodeIfPresent(canvasHeight, forKey: .canvasHeight)
     }
 }
 
@@ -570,6 +737,9 @@ struct ZoomKeyframe: Codable, Identifiable, Equatable, Sendable {
 enum TransitionKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case crossDissolve
     case fadeToBlack
+    case fadeFromBlack
+    case wipe
+    case push
 
     var id: String { rawValue }
 
@@ -577,6 +747,9 @@ enum TransitionKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .crossDissolve: L10n.t("Cross dissolve", es: "Fundido cruzado")
         case .fadeToBlack: L10n.t("Fade to black", es: "Fundido a negro")
+        case .fadeFromBlack: L10n.t("Fade from black", es: "Salida desde negro")
+        case .wipe: L10n.t("Wipe", es: "Barrido")
+        case .push: L10n.t("Push", es: "Empuje")
         }
     }
 
@@ -584,7 +757,16 @@ enum TransitionKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .crossDissolve: "rectangle.on.rectangle"
         case .fadeToBlack: "circle.lefthalf.filled"
+        case .fadeFromBlack: "circle.righthalf.filled"
+        case .wipe: "rectangle.portrait.and.arrow.right"
+        case .push: "rectangle.leadinghalf.inset.filled.arrow.leading"
         }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        let raw = try c.decode(String.self)
+        self = TransitionKind(rawValue: raw) ?? .crossDissolve
     }
 }
 
@@ -622,6 +804,7 @@ enum CalloutKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case circle
     case arrow
     case speechBubble
+    case blur
 
     var id: String { rawValue }
 
@@ -631,7 +814,7 @@ enum CalloutKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var isStrokeStyle: Bool {
         switch self {
         case .rectangle, .rounded, .circle, .arrow, .speechBubble: true
-        case .text: false
+        case .text, .blur: false
         }
     }
 
@@ -643,6 +826,7 @@ enum CalloutKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .circle: L10n.t("Circle", es: "Círculo")
         case .arrow: L10n.t("Arrow", es: "Flecha")
         case .speechBubble: L10n.t("Speech bubble", es: "Burbuja")
+        case .blur: L10n.t("Blur", es: "Desenfoque")
         }
     }
 
@@ -654,6 +838,7 @@ enum CalloutKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .circle: "circle"
         case .arrow: "arrow.right"
         case .speechBubble: "bubble.left"
+        case .blur: "eye.trianglebadge.exclamationmark"
         }
     }
 
@@ -667,6 +852,7 @@ enum CalloutKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case "circle": self = .circle
         case "arrow": self = .arrow
         case "speechBubble": self = .speechBubble
+        case "blur": self = .blur
         default: self = .rectangle
         }
     }
@@ -911,7 +1097,24 @@ struct Callout: Codable, Identifiable, Equatable, Sendable {
                 strokeEnabled: true, strokeColorHex: "#000000",
                 fillEnabled: true, textColorHex: "#FFFFFF"
             )
+        case .blur:
+            return Callout(
+                id: UUID(), kind: .blur, trackID: trackID,
+                start: time, end: time + duration,
+                x: 0.3, y: 0.3, width: 0.28, height: 0.18,
+                text: "",
+                colorHex: "#FFFFFF", lineWidth: 18, fontSize: 12,
+                fontStyle: .system, textAlignment: .center,
+                strokeEnabled: false, strokeColorHex: "#000000",
+                fillEnabled: true, textColorHex: "#FFFFFF"
+            )
         }
+    }
+
+    /// Blur radius for privacy masks (reuses `lineWidth` storage).
+    var blurRadius: Double {
+        get { max(lineWidth, 4) }
+        set { lineWidth = max(newValue, 4) }
     }
 }
 
@@ -919,7 +1122,7 @@ struct Callout: Codable, Identifiable, Equatable, Sendable {
 enum CalloutShapePath {
     static func cgPath(for kind: CalloutKind, in rect: CGRect) -> CGPath {
         switch kind {
-        case .text:
+        case .text, .blur:
             return CGPath(rect: rect, transform: nil)
         case .rectangle:
             return CGPath(rect: rect, transform: nil)
@@ -996,6 +1199,9 @@ struct CursorEffectSettings: Codable, Equatable, Sendable {
     var highlightOpacity: Double
     var showClickRipple: Bool
     var rippleColorHex: String
+    var rippleScale: Double
+    var rippleDuration: Double
+    var playClickSound: Bool
 
     static let `default` = CursorEffectSettings(
         enabled: true,
@@ -1003,7 +1209,94 @@ struct CursorEffectSettings: Codable, Equatable, Sendable {
         highlightColorHex: "#2563EB",
         highlightOpacity: 0.35,
         showClickRipple: true,
-        rippleColorHex: "#EF4444"
+        rippleColorHex: "#EF4444",
+        rippleScale: 5.5,
+        rippleDuration: 0.55,
+        playClickSound: true
+    )
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, highlightRadius, highlightColorHex, highlightOpacity
+        case showClickRipple, rippleColorHex, rippleScale, rippleDuration, playClickSound
+    }
+
+    init(
+        enabled: Bool,
+        highlightRadius: Double,
+        highlightColorHex: String,
+        highlightOpacity: Double,
+        showClickRipple: Bool,
+        rippleColorHex: String,
+        rippleScale: Double = 5.5,
+        rippleDuration: Double = 0.55,
+        playClickSound: Bool = true
+    ) {
+        self.enabled = enabled
+        self.highlightRadius = highlightRadius
+        self.highlightColorHex = highlightColorHex
+        self.highlightOpacity = highlightOpacity
+        self.showClickRipple = showClickRipple
+        self.rippleColorHex = rippleColorHex
+        self.rippleScale = rippleScale
+        self.rippleDuration = rippleDuration
+        self.playClickSound = playClickSound
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        highlightRadius = try c.decodeIfPresent(Double.self, forKey: .highlightRadius) ?? 36
+        highlightColorHex = try c.decodeIfPresent(String.self, forKey: .highlightColorHex) ?? "#2563EB"
+        highlightOpacity = try c.decodeIfPresent(Double.self, forKey: .highlightOpacity) ?? 0.35
+        showClickRipple = try c.decodeIfPresent(Bool.self, forKey: .showClickRipple) ?? true
+        rippleColorHex = try c.decodeIfPresent(String.self, forKey: .rippleColorHex) ?? "#EF4444"
+        rippleScale = try c.decodeIfPresent(Double.self, forKey: .rippleScale) ?? 5.5
+        rippleDuration = try c.decodeIfPresent(Double.self, forKey: .rippleDuration) ?? 0.55
+        playClickSound = try c.decodeIfPresent(Bool.self, forKey: .playClickSound) ?? true
+    }
+}
+
+struct TimelineMarker: Codable, Identifiable, Equatable, Sendable {
+    var id: UUID
+    var time: TimeInterval
+    var title: String
+    var colorHex: String
+
+    static func make(at time: TimeInterval) -> TimelineMarker {
+        TimelineMarker(
+            id: UUID(),
+            time: max(0, time),
+            title: L10n.t("Marker", es: "Marcador"),
+            colorHex: "#2563EB"
+        )
+    }
+}
+
+struct CaptionCue: Codable, Identifiable, Equatable, Sendable {
+    var id: UUID
+    var start: TimeInterval
+    var end: TimeInterval
+    var text: String
+}
+
+struct AudioProcessingSettings: Codable, Equatable, Sendable {
+    var normalizeMicrophone: Bool
+    var reduceNoise: Bool
+
+    static let `default` = AudioProcessingSettings(normalizeMicrophone: true, reduceNoise: false)
+}
+
+struct MusicDuckingSettings: Codable, Equatable, Sendable {
+    var enabled: Bool
+    var amount: Double
+    var attack: TimeInterval
+    var release: TimeInterval
+
+    static let `default` = MusicDuckingSettings(
+        enabled: true,
+        amount: 0.28,
+        attack: 0.12,
+        release: 0.35
     )
 }
 
@@ -1049,7 +1342,34 @@ enum ExportQuality: String, Codable, CaseIterable, Identifiable, Sendable {
 struct ExportSettings: Codable, Equatable, Sendable {
     var container: ExportContainer
     var quality: ExportQuality
-    static let `default` = ExportSettings(container: .mp4, quality: .high)
+    var burnInCaptions: Bool
+    var writeSRT: Bool
+
+    static let `default` = ExportSettings(
+        container: .mp4,
+        quality: .high,
+        burnInCaptions: true,
+        writeSRT: true
+    )
+
+    enum CodingKeys: String, CodingKey {
+        case container, quality, burnInCaptions, writeSRT
+    }
+
+    init(container: ExportContainer, quality: ExportQuality, burnInCaptions: Bool = true, writeSRT: Bool = true) {
+        self.container = container
+        self.quality = quality
+        self.burnInCaptions = burnInCaptions
+        self.writeSRT = writeSRT
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        container = try c.decodeIfPresent(ExportContainer.self, forKey: .container) ?? .mp4
+        quality = try c.decodeIfPresent(ExportQuality.self, forKey: .quality) ?? .high
+        burnInCaptions = try c.decodeIfPresent(Bool.self, forKey: .burnInCaptions) ?? true
+        writeSRT = try c.decodeIfPresent(Bool.self, forKey: .writeSRT) ?? true
+    }
 }
 
 enum EditorColor {

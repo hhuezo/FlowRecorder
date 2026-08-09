@@ -25,6 +25,24 @@ enum CountdownOption: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum WebcamCorner: String, CaseIterable, Identifiable, Sendable {
+    case bottomRight
+    case bottomLeft
+    case topRight
+    case topLeft
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .bottomRight: L10n.t("Bottom right", es: "Abajo derecha")
+        case .bottomLeft: L10n.t("Bottom left", es: "Abajo izquierda")
+        case .topRight: L10n.t("Top right", es: "Arriba derecha")
+        case .topLeft: L10n.t("Top left", es: "Arriba izquierda")
+        }
+    }
+}
+
 /// Persistencia ligera de preferencias de FlowRecorder.
 @Observable
 @MainActor
@@ -38,6 +56,9 @@ final class PreferencesStore {
         static let countdown = "prefs.countdown"
         static let includeMicrophone = "prefs.includeMicrophone"
         static let includeSystemAudio = "prefs.includeSystemAudio"
+        static let includeWebcam = "prefs.includeWebcam"
+        static let webcamCorner = "prefs.webcamCorner"
+        static let useProxiesWhenLong = "prefs.useProxiesWhenLong"
         static let outputFolderPath = "prefs.outputFolderPath"
         static let outputFolderBookmark = "prefs.outputFolderBookmark"
     }
@@ -64,6 +85,19 @@ final class PreferencesStore {
 
     var includeSystemAudio: Bool {
         didSet { UserDefaults.standard.set(includeSystemAudio, forKey: Key.includeSystemAudio) }
+    }
+
+    var includeWebcam: Bool {
+        didSet { UserDefaults.standard.set(includeWebcam, forKey: Key.includeWebcam) }
+    }
+
+    var webcamCorner: WebcamCorner {
+        didSet { UserDefaults.standard.set(webcamCorner.rawValue, forKey: Key.webcamCorner) }
+    }
+
+    /// When opening long projects (>10 min), generate library proxies automatically.
+    var useProxiesWhenLong: Bool {
+        didSet { UserDefaults.standard.set(useProxiesWhenLong, forKey: Key.useProxiesWhenLong) }
     }
 
     private(set) var outputFolderPath: String
@@ -105,6 +139,25 @@ final class PreferencesStore {
             includeSystemAudio = true
         } else {
             includeSystemAudio = defaults.bool(forKey: Key.includeSystemAudio)
+        }
+
+        if defaults.object(forKey: Key.includeWebcam) == nil {
+            includeWebcam = false
+        } else {
+            includeWebcam = defaults.bool(forKey: Key.includeWebcam)
+        }
+
+        if let cornerRaw = defaults.string(forKey: Key.webcamCorner),
+           let corner = WebcamCorner(rawValue: cornerRaw) {
+            webcamCorner = corner
+        } else {
+            webcamCorner = .bottomRight
+        }
+
+        if defaults.object(forKey: Key.useProxiesWhenLong) == nil {
+            useProxiesWhenLong = true
+        } else {
+            useProxiesWhenLong = defaults.bool(forKey: Key.useProxiesWhenLong)
         }
 
         if let bookmark = defaults.data(forKey: Key.outputFolderBookmark) {
