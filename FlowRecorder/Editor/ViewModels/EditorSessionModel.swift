@@ -934,23 +934,37 @@ final class EditorSessionModel {
     func splitAtPlayhead() {
         guard let found = clipAtPlayhead() else { return }
         let clip = found.clip
+        let originTrackIndex = found.trackIndex
         let local = currentTime - clip.timelineStart
         guard local > 0.05, local < clip.duration - 0.05 else { return }
 
         pushUndo()
         let rate = max(clip.speed, TimelineClip.minSpeed)
         let sourceSplit = clip.sourceIn + local * rate
+        // Right half must not share linkedGroupID with the left — otherwise speed/volume
+        // edits sync both pieces and packClipsAfter / syncLinkedTimelineStarts smash the lane.
+        let keepCrossTrackLink = clip.linkedGroupID != nil
+        let rightGroupID = UUID()
+        var selectedRightID: TimelineClip.ID?
+
         applyToLinkedGroup(of: clip) { target, trackIndex, clipIndex in
             var left = target
             left.sourceOut = sourceSplit
+            // Left keeps its original linkedGroupID (video↔audio of this half).
+
             var right = target
             right.id = UUID()
             right.sourceIn = sourceSplit
             right.timelineStart = currentTime
+            right.linkedGroupID = keepCrossTrackLink ? rightGroupID : nil
+
             project.tracks[trackIndex].clips[clipIndex] = left
             project.tracks[trackIndex].clips.append(right)
+            if trackIndex == originTrackIndex {
+                selectedRightID = right.id
+            }
         }
-        selectedClipID = findClip(matching: { $0.timelineStart == currentTime && $0.sourceIn == sourceSplit })?.clip.id
+        selectedClipID = selectedRightID
         commitChange(rebuild: true)
     }
 
